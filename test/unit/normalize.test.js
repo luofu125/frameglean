@@ -23,11 +23,11 @@ test('clampInt：NaN/Infinity 回退默认值，其余四舍五入并夹取', ()
 test('normAgent：默认值、枚举与布尔严格性', () => {
   assert.deepEqual(normAgent(null), {
     soundEnabled: true, sound: 'chime', volume: 80, onlyBackground: false,
-    notifyOnError: false, desktopNotify: false, startOnAi: true, maxConcurrent: 3,
+    notifyOnError: false, desktopNotify: false, startOnAi: true, maxConcurrent: 3, chromePath: '',
   });
-  assert.deepEqual(normAgent({ soundEnabled: false, sound: 'arcade', volume: 999, onlyBackground: 1, notifyOnError: true, desktopNotify: 'yes', startOnAi: false, maxConcurrent: 0 }), {
+  assert.deepEqual(normAgent({ soundEnabled: false, sound: 'arcade', volume: 999, onlyBackground: 1, notifyOnError: true, desktopNotify: 'yes', startOnAi: false, maxConcurrent: 0, chromePath: '  D:\\Chrome\\chrome.exe  ' }), {
     soundEnabled: false, sound: 'arcade', volume: 100, onlyBackground: true,
-    notifyOnError: true, desktopNotify: true, startOnAi: false, maxConcurrent: 1,
+    notifyOnError: true, desktopNotify: true, startOnAi: false, maxConcurrent: 1, chromePath: 'D:\\Chrome\\chrome.exe',
   });
   assert.equal(normAgent({ sound: 'noise', maxConcurrent: 10 }).sound, 'chime');
   assert.equal(normAgent({ maxConcurrent: 10 }).maxConcurrent, 6);

@@ -349,14 +349,14 @@ Key 只存主进程的 `config.json`，`ai:config` 只回传打码后的 `keyHin
 | 页签 id | 标题 | 覆盖的配置与 IPC | 持久化位置（`%APPDATA%\FrameGlean\config.json`） |
 |---|---|---|---|
 | `general` | 通用 | 语言 `setLanguage('zh'|'en')`、自动更新 `config:set({autoCheckUpdate})`、默认保存位置 `getDirs()` / `pickDir('video'|'sub')` / `openPath` / `setConfig({videoDir|subDir:''})`、关于页跳转 | `language`、`autoCheckUpdate`、`videoDir`、`subDir` |
-| `agent` | Agent 与提示音 | `setConfig({agent})`（主进程 `normAgent` 校验：soundEnabled/sound/volume/onlyBackground/notifyOnError/desktopNotify/startOnAi/maxConcurrent），`window.agentHub.playSound` 试听 | `agent.{soundEnabled,sound,volume,onlyBackground,notifyOnError,desktopNotify,startOnAi,maxConcurrent}` |
+| `agent` | Agent 与提示音 | `setConfig({agent})`（主进程 `normAgent` 校验：soundEnabled/sound/volume/onlyBackground/notifyOnError/desktopNotify/startOnAi/maxConcurrent/chromePath），`window.agentHub.playSound` 试听 | `agent.{soundEnabled,sound,volume,onlyBackground,notifyOnError,desktopNotify,startOnAi,maxConcurrent,chromePath}` |
 | `ai` | AI 模型 | `aiConfig()` / `aiConfig(patch)`（Key 留空不带 `apiKey` 字段即保留旧值；掩码 `keyHint` 回显；`aiChat({override})` 测试当前表单） | `ai.{baseUrl,model,apiKey,preset}` |
 | `parse` | 链接解析 | `setConfig({customEndpoint})` | `customEndpoint` |
 | `download` | 下载与预览 | `setConfig({download,preview})`（与链接提取页折叠面板共用 `normDownload` / `normPreview`） | `download.{maxThreads,startThreads,chunkKB,autoExpand}`、`preview.channel` |
-| `browser` | 内置浏览器与视觉 | `emergeVision()` 状态检测 + `setConfig({vision})`（`normVision` 规范化 12 个字段） | `vision.*`（映射为侧车 `VISION_*` 环境变量） |
+| `browser` | 内置浏览器与视觉 | `emergeVision()` 状态检测 + `setConfig({vision,agent})`（`normVision` 规范化 12 个字段；`agent.chromePath` 可点「浏览…」走 `dialog:openBrowserExe` 选 chrome.exe） | `vision.*`（映射为侧车 `VISION_*` 环境变量）、`agent.chromePath`（映射为侧车 `CHROME_PATH`） |
 | `env` | 环境与路径 | `info()` 展示 ffmpeg/ffprobe/yt-dlp 路径、ffmpeg 版本（`app:info` 的 `version`）、appVersion、userData（均可复制）+ 更新 yt-dlp + `wbState()` / `wbPick()` / `wbOpen()` 管理工作台目录 | 工作台目录写 `workbenchDir`；其余为只读诊断 |
 
-**侧车重启时机**：`ai:config` 带 patch 保存、`config:set` 含 `vision`、或 `config:set` 的 `agent.maxConcurrent` 发生变化时，主进程调 `EmergeBridge.restartIfIdle()`——先查 `/healthz` 的 `activeRuns` / `queuedRuns`，为 0 才 `stop()`（下次调用由 `ensure()` 用新 env 懒启动），有任务在跑则不动，避免打断正在执行的 AI 任务或采集。提示音开关/音效/音量等纯前端配置**不重启侧车**，保存即由 `agentHub.cfg` 立即消费。注意 `.set-num` 必须用 `#setContent input.set-num` 优先级覆盖全局 `input[type=number]{width:100%}`，否则 flex 行里的数字输入框会撑满并把说明文字挤成单字竖排。
+**侧车重启时机**：`ai:config` 带 patch 保存、`config:set` 含 `vision`、或 `config:set` 的 `agent.maxConcurrent` / `agent.chromePath` 发生变化时，主进程调 `EmergeBridge.restartIfIdle()`——先查 `/healthz` 的 `activeRuns` / `queuedRuns`，为 0 才 `stop()`（下次调用由 `ensure()` 用新 env 懒启动），有任务在跑则不动，避免打断正在执行的 AI 任务或采集。提示音开关/音效/音量等纯前端配置**不重启侧车**，保存即由 `agentHub.cfg` 立即消费。注意 `.set-num` 必须用 `#setContent input.set-num` 优先级覆盖全局 `input[type=number]{width:100%}`，否则 flex 行里的数字输入框会撑满并把说明文字挤成单字竖排。
 
 `renderer/index.html` 加载顺序：`i18n.js` → `settings.js` → `ai.js` → `ai-space.js` → `app.js` → `agent-hub.js`（`agent-hub.js` 最后加载，`selectTool` / `aiUI` / `openAiSpaceWindow` 等全局函数均已就绪，自启全局监控与 `ego(lite)` 面板绑定）。`selectTool('ai-browser')` 时隐藏 `stage` 与 `workHead`，给 `.work` 加 `ai-mode` 整页布局，`renderCustom` 分派 `renderAiBrowser()` 隐藏 `formFoot` 并把 `.ai-root` 渲染进 `#formPane`；切到其他工具时 `aiOnLeave()` 停轮询并调 `aiSpaceOnLeave()` 停滚轮节流，保留 `aiUI` 现场（切回时恢复当前视图并重启轮询）。
 
@@ -386,7 +386,7 @@ window.api.emergeAi* (preload.js)
 
 核心机制要点：
 
-- **模型来源与并发**：侧车启动时由 `emerge.js` 注入 `config.json` 的 `ai` → `LLM_*`（`LLM_PROVIDER=openai` 当 `baseUrl` 与 `model` 齐备）与 `agent.maxConcurrent` → `MAX_CONCURRENT_RUNS`（默认 3）。先清宿主 `LLM_*` 变量。`provider='demo'` 走离线演示策略。
+- **模型来源与并发**：侧车启动时由 `emerge.js` 注入 `config.json` 的 `ai` → `LLM_*`（`LLM_PROVIDER=openai` 当 `baseUrl` 与 `model` 齐备）与 `agent.maxConcurrent` → `MAX_CONCURRENT_RUNS`（默认 3）；`agent.chromePath` 非空时 → `CHROME_PATH`（侧车找浏览器的第一优先级候选，空白不注入）。先清宿主 `LLM_*` 变量。`provider='demo'` 走离线演示策略。
 - **创建参数**：`emerge:aiCreate` 传 `{ goal, url?, provider: 'openai'|'demo', max_steps: 1..60, keep_open }`。`keep_open`（侧车默认 `false` 兼容旧测试，FrameGlean 默认勾选传 `true`）使任务完成时只保留当前结果页并设 `ownership='user'`（`tools.mjs` `finish` 的 `keepOpen` 兜底 + `manager._closeSpace` 非 finish 路径的 `effectiveKeep`）。
 - **接管与续跑（不抢鼠标、不破坏工具配对）**：`manager.takeOverSpace` 对运行中的会话设 `userPaused=true` 并 abort 当前模型请求（重试循环检查 `userPaused` 不再重试），`AgentSession._loop` 在每轮开始、LLM 返回后、每个工具执行前检查 `userPaused` → `_enterUserPause()` 转入 `waiting_user`。暂停发生在多工具调用批次中途时，`_fillSkippedTools` 为所有未执行 `tool_call` 补写 `role=tool` 消息（`callIds` 提前统一生成保证 id 一致），因此交还续跑（`releaseSpace` → `resume`，内部调 `space.takeOver()` 恢复原对话）不会触发 OpenAI 的孤立 `tool_calls` 400。
 - **画面输入坐标**：侧车截图固定为视口尺寸（默认 1280×800 JPEG），前端 `.ai-win-viewport` 固定 `aspect-ratio:16/10`（与图像同比例、无 letterbox）+ `max-width` 自适应窗口高度留出下方键盘条；点击坐标按 `(clientX - rect.left) * naturalWidth / rect.width` 映射回原始像素。中文经 `keyboard.insertText` 输入（`type` 动作），英文单字符与 Enter/Tab/方向键等经 `press` 或 `type`。空间侧在 `run.status==='running' && ownership==='agent'` 时拒绝 `/input`（409），前端同时按 `mode`（`ai`/`stopping`/`human-takeover`/`waiting`/`user`）控制交互提示。
@@ -629,7 +629,7 @@ E:\视频提取\            仓库根（源码 + 成品）
 │   ├── bridge/
 │   │   ├── emerge-process.js   进程监督者 SidecarProcess：定位目录、随机 loopback 端口拉起、健康检查、防双开等待、taskkill 进程树清理
 │   │   ├── emerge-client.js    HTTP 契约 EmergeApiClient：19 个方法的路径/参数/超时、错误状态透传、shotUrl/screenshot/url 绝对化、saveScreenshot
-│   │   └── emerge-env.js       纯函数环境契约 buildSidecarEnv 与 resolveSidecarDir（VISION_ENV_MAP、HOST_LLM_KEYS 清理、MUTE_AUDIO、并发夹取）
+│   │   └── emerge-env.js       纯函数环境契约 buildSidecarEnv 与 resolveSidecarDir（VISION_ENV_MAP、HOST_LLM_KEYS 清理、MUTE_AUDIO、并发夹取、CHROME_PATH 透传）
 │   └── config/
 │       └── normalize.js        纯函数配置归一化（normAgent / normDownload / normPreview / normVision / downloadOptsFromConfig，无 Electron/fs 依赖）
 ├── test/unit/           Node 内置 test 单测、架构断言、契约快照与实时侧车契约测试（npm test 自动先跑 verify:emerge）
@@ -676,7 +676,7 @@ E:\视频提取\            仓库根（源码 + 成品）
    - 跨进程边界不变：宿主不 import 侧车源码，只通过 `ELECTRON_RUN_AS_NODE=1` 拉起 `emerge-browser/src/index.mjs serve`（绑定 `127.0.0.1` 随机端口），经 loopback HTTP + 环境变量交互；`preload.js` 的 19 个 `emerge:*` IPC 与 `window.api` 键集合保持不变。
 2. **配置归一化与视觉/静音契约**：
    - `config:set` 对 `download` / `preview` / `vision` / `agent` 做「先合并 prev 再 `norm*`」；`normVision` 字段集合与 `emerge-env.js` 的 `VISION_ENV_MAP` 键集合**严格一一对应**（含 `extraArgs`、`cacheType`、`threads`），防止往返丢字段。
-   - `MUTE_AUDIO` 默认 `'1'`；侧车 `config.muteAudio`（默认 `true`）控制 Chromium 与采集 `--mute-audio` 启动参数。后台并行数 `MAX_CONCURRENT_RUNS` 为 1–6 的整数字符串。
+   - `MUTE_AUDIO` 默认 `'1'`；侧车 `config.muteAudio`（默认 `true`）控制 Chromium 与采集 `--mute-audio` 启动参数。后台并行数 `MAX_CONCURRENT_RUNS` 为 1–6 的整数字符串。`CHROME_PATH` 只在 `agent.chromePath` 非空时透传。
 3. **镜像与打包守卫**：
    - 源仓 `E:\涌现\项目\涌现浏览器`（可用 `EMERGE_SRC` 指定）→ `node _pkg/sync-emerge.js` → 镜像 `emerge-browser/`（同步 `src/`、`public/`、`package*.json`、`.env` 与 `node_modules/playwright-core`，清理 `src`/`public` 陈旧文件与空目录，结束后 SHA-256 全量核对）。
    - `npm test` 的 `pretest` 与 `npm run dist`（`pack.js`）都会先校验/同步镜像一致性；`verifyEmerge` 报 `missing` / `mismatched` / `extra` 时拒绝通过。

@@ -1,5 +1,28 @@
 # Changelog
 
+## v2.2.2（2026-12-27）— 内置浏览器懒启动、浏览器路径可配置与报错根因可读化
+
+针对在未安装 Chrome / Edge（或浏览器装在非标准目录）的电脑上，AI 工作台红屏提示「内置浏览器侧车启动失败（退出码 1）：… npx playwright install …」的问题做根因修复。**设计保持不变：内置包只含 `playwright-core` 驱动、不捆绑浏览器内核**（避免安装包额外增大 100MB 以上，并复用用户本机 Chrome 登录态），本版修复的是「找不到浏览器时的容错、查找与报错方式」。
+
+### 修复与改进
+
+- **侧车懒启动浏览器（不再因浏览器缺失而整站崩溃退出）**：`ChromiumRuntime.init()` 原先在侧车进程启动时同步 `ensureBrowser()` 强拉浏览器，一旦本机没有可用 Chrome/Edge 或路径损坏，`startApp` 抛错直接导致侧车 `process.exit(1)`，把爆款库采集和设置接口也一起拖垮。现改为启动阶段只探测预期路径、不拉起浏览器；首次真正创建空间或执行动作时才调用已有的 `ensureBrowser()`。即使浏览器不可用，侧车 HTTP 服务、`/healthz`、空间列表与采集接口依然正常可用，浏览器错误只以 JSON 错误返回给当前操作。
+- **浏览器路径支持手动指定（`CHROME_PATH`）**：
+  - 设置页「内置浏览器与视觉」顶部新增「浏览器程序路径」输入框与「浏览…」（原生文件选择对话框，新增 `dialog:openBrowserExe` IPC）/「清空自动」按钮，写入 `config.json` 的 `agent.chromePath`。
+  - `normAgent` 增加 `chromePath` 归一化；`buildSidecarEnv` 将其映射为侧车 `CHROME_PATH` 环境变量（`findChromeExecutable` 第一优先级候选）；`config:set` 在浏览器路径变更时同样触发侧车空闲自动重启。
+  - `findChromeExecutable` 在标准路径基础上补充纯文件检查的 Scoop 用户级真实可执行文件路径（不通过拉起 `reg.exe` 等外部子进程查注册表，零额外进程开销）。
+- **报错完整可读，不再只露出框线和 `npx playwright install`**：
+  - 侧车 `explainBrowserLaunchError` 把 Playwright 原始大段 `╔═══╗` 错误框整理成简洁中文说明（说明内置包不含浏览器内核、去哪指定 chrome.exe 路径、或安装 Chrome/Edge），并保留 Playwright 实际查找的 `Executable doesn't exist at …` 路径，若用户配置了不存在的路径也明确指出。
+  - 宿主 `emerge-process.js` 改为按完整行缓冲读取 stdout/stderr（消除跨 chunk 半行碎片），并在子进程退出时最多等 200ms 或等 `'close'` 事件收齐 stderr 末尾再生成摘要（修复 `'exit'` 早于 stdio 到达导致根因行丢失的竞态）；新增 `summarizeSidecarLines` 过滤装饰框线、优先前置根因行与中文缺浏览器说明，正向截断替代原先切掉首行的 `.slice(-400)`。Playwright 缺内核横幅的固定尾行（`npx playwright install`、`Looks like Playwright was just installed…`、`<3 Playwright Team`）会从摘要中剔除，避免噪声盖住根因。
+
+### 验证
+
+- 新增侧车单测 `browser-lazy.test.mjs`（懒启动 init 不拉起浏览器、显式路径优先与过滤、错误中文化不残留框线）；涌现浏览器 `npm test` **36/36**，真实 Chrome `test:e2e` **11/11**、`test:spaces` **2/2**。
+- 新增宿主单测与实时测试 `sidecar-browser-lazy.test.js`：用「存在但不可执行的假 chrome.exe」作为 `CHROME_PATH` 拉起真实侧车，验证 `/healthz` 与 `/api/spaces` 正常、`POST /api/spaces` 返回浏览器错误 JSON 后 `/healthz` 依然健康且进程不退出；并测试 `summarizeSidecarLines` 摘要、`agent.chromePath → CHROME_PATH` 映射与更新后的 `window.api` 契约快照。宿主 `npm test` **29/29**，镜像哈希 **28 项一致**。
+- 真实 Electron 开发版设置页冒烟：浏览器路径输入框/浏览…/清空自动渲染正常，`agent.chromePath` 保存、清空、重开页签回填与中英文切换均通过。
+
+---
+
 ## v2.4.0（Android · 2026-12-27）— 功能对齐补课 + Horizon 资讯雷达 + 轻量 AI 工作台（Android 预发布）
 
 按《手机版开源发布-项目计划书》DEC-01～DEC-13 与本轮确认的合并范围，将原计划的 v2.4.0 对齐补课（DEC-06/07/08）与 Horizon 轻量雷达（DEC-03/09/12）合并交付为一个 Android 版本，并补上预览下载设置、应用内 APK 更新与轻量 AI 工作台。**本版已推送 GitHub 并以 Pre-release 发布**（因桌面版为 `v2.2.1`、`v2.4.0` 无同名 Windows 安装包，保持预发布以保护 Windows 自更新的 `releases/latest`）；Windows 正式版 `releases/latest` 为 **`v2.2.1`**，Android 上一预发布 `v2.3.0` 保留未动。

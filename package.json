@@ -1,7 +1,7 @@
 {
   "name": "frameglean",
   "productName": "FrameGlean",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "拾帧 FrameGlean · Windows 桌面版",
   "author": "小拙",
   "main": "main.js",

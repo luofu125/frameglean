@@ -78,6 +78,9 @@ function buildSidecarEnv({ baseEnv = process.env, port, userDataDir, agent = {},
     const value = visionCfg[settingKey];
     if (value !== undefined && value !== null && value !== '') env[envKey] = String(value);
   }
+  // 用户显式配置的 Chrome / Edge 可执行文件路径 → 侧车 findChromeExecutable 第一优先级候选
+  const chromePath = String((agent || {}).chromePath || '').trim();
+  if (chromePath) env.CHROME_PATH = chromePath;
   return env;
 }
 

@@ -27,6 +27,7 @@ function normAgent(raw) {
     desktopNotify: !!a.desktopNotify,
     startOnAi: a.startOnAi !== false,
     maxConcurrent: clampInt(a.maxConcurrent, 1, 6, 3),
+    chromePath: String(a.chromePath == null ? '' : a.chromePath).trim().slice(0, 500),
   };
 }
 

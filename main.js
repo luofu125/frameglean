@@ -526,6 +526,21 @@ ipcMain.handle('dialog:openDir', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+ipcMain.handle('dialog:openBrowserExe', async () => {
+  const filters = process.platform === 'win32'
+    ? [
+        { name: '浏览器程序（chrome.exe / msedge.exe）', extensions: ['exe'] },
+        { name: '所有文件', extensions: ['*'] },
+      ]
+    : [{ name: '所有文件', extensions: ['*'] }];
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择 Chrome 或 Edge 可执行文件',
+    properties: ['openFile'],
+    filters,
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+
 ipcMain.handle('dialog:saveFile', async (_e, defaultName) => {
   const name = defaultName || 'output.mp4';
   const base = path.isAbsolute(name) ? name : path.join(app.getPath('videos'), name);
@@ -1782,6 +1797,7 @@ ipcMain.handle('config:get', async () => {
 ipcMain.handle('config:set', async (_e, patch) => {
   const prev = readConfig();
   const prevAgentConc = normAgent(prev.agent).maxConcurrent;
+  const prevChromePath = normAgent(prev.agent).chromePath;
   const p = patch && typeof patch === 'object' ? patch : {};
   const c = { ...prev, ...p };
   if ('download' in p) c.download = normDownload({ ...(prev.download || {}), ...(p.download || {}) });
@@ -1790,8 +1806,8 @@ ipcMain.handle('config:set', async (_e, patch) => {
   if ('agent' in p) c.agent = normAgent({ ...(prev.agent || {}), ...(p.agent || {}) });
   const ok = writeConfig(c);
   setCustomEndpoint(c.customEndpoint || '');
-  // 视觉模型或并发数变更：内置浏览器侧车空闲时重启；音量/提示音开关等纯前端设置不重启侧车、不打断后台任务
-  if (ok && ('vision' in p || ('agent' in p && normAgent(c.agent).maxConcurrent !== prevAgentConc))) {
+  // 视觉模型、并发数或浏览器路径变更：内置浏览器侧车空闲时重启；音量/提示音开关等纯前端设置不重启侧车、不打断后台任务
+  if (ok && ('vision' in p || ('agent' in p && (normAgent(c.agent).maxConcurrent !== prevAgentConc || normAgent(c.agent).chromePath !== prevChromePath)))) {
     try { await getEmerge().restartIfIdle(); } catch (_) {}
   }
   return {

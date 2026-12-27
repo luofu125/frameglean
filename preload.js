@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('api', {
 
   openMedia: (multi) => ipcRenderer.invoke('dialog:openMedia', !!multi),
   openDir: () => ipcRenderer.invoke('dialog:openDir'),
+  openBrowserExe: () => ipcRenderer.invoke('dialog:openBrowserExe'),
   saveFile: (name) => ipcRenderer.invoke('dialog:saveFile', name),
 
   probe: (file) => ipcRenderer.invoke('probe:file', file),

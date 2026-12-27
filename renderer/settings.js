@@ -605,8 +605,22 @@ function bindSetDownload() {
 /* ---------------- 内置浏览器与视觉 ---------------- */
 function setHtmlBrowser(d) {
   const v = (d.cfg && d.cfg.vision) || {};
+  const ag = (d.cfg && d.cfg.agent) || {};
   return `
     <div class="set-sec-title">内置浏览器与视觉模型 <span class="set-sec-hint">爆款库采集读图用；不配置则退回页面文本提取</span></div>
+    <div class="set-card set-pad">
+      <div class="set-grid2">
+        <label class="set-field"><span>浏览器程序路径<em>留空 = 自动寻找系统 Chrome / Edge（含用户目录与 Scoop 安装）</em></span>
+          <input id="setChromePath" type="text" spellcheck="false" placeholder="…\\Google\\Chrome\\Application\\chrome.exe" value="${escapeHtml(ag.chromePath || '')}"></label>
+        <div class="set-field" style="justify-content:flex-end"><span>&nbsp;</span>
+          <div class="set-actions" style="margin:0">
+            <button class="ghost" id="setChromePick" type="button">浏览…</button>
+            <button class="ghost" id="setChromeClear" type="button">清空自动</button>
+          </div>
+        </div>
+      </div>
+      <div class="set-tip">本应用内置的是 playwright-core 驱动，未捆绑浏览器内核，默认复用本机 Chrome / Edge（不增加安装包体积）。若在没有 Chrome/Edge 或浏览器装在非标准目录的电脑上提示找不到浏览器，请安装 Chrome 或在此用「浏览…」选中 chrome.exe / msedge.exe 后保存。</div>
+    </div>
     <div class="set-card set-pad">
       <div class="set-grid2">
         <label class="set-field"><span>视觉模型地址<em>OpenAI 兼容 /v1 多模态接口</em></span>
@@ -647,6 +661,16 @@ function bindSetBrowser() {
   const btn = document.getElementById('setVSave');
   const st = document.getElementById('setVStatus');
   if (!btn) return;
+  const chromeInput = document.getElementById('setChromePath');
+  const pickBtn = document.getElementById('setChromePick');
+  const clearBtn = document.getElementById('setChromeClear');
+  if (pickBtn && chromeInput) {
+    pickBtn.onclick = async () => {
+      const p = await window.api.openBrowserExe();
+      if (p) chromeInput.value = p;
+    };
+  }
+  if (clearBtn && chromeInput) clearBtn.onclick = () => { chromeInput.value = ''; };
   btn.onclick = async () => {
     const vision = {
       baseUrl: document.getElementById('setVBase').value.trim(),
@@ -660,9 +684,14 @@ function bindSetBrowser() {
       timeoutMs: Number(document.getElementById('setVTimeout').value) || 120000,
       autostart: document.getElementById('setVAuto').checked,
     };
-    const r = await window.api.setConfig({ vision });
+    const prevAgent = (setUI.data && setUI.data.cfg && setUI.data.cfg.agent) || {};
+    const agent = { ...prevAgent, chromePath: (chromeInput ? chromeInput.value : '').trim() };
+    const r = await window.api.setConfig({ vision, agent });
     if (r && r.ok !== false) {
-      if (setUI.data) setUI.data.cfg.vision = r.vision || vision;
+      if (setUI.data) {
+        setUI.data.cfg.vision = r.vision || vision;
+        setUI.data.cfg.agent = r.agent || agent;
+      }
       if (st) { st.textContent = '已保存'; st.classList.remove('err'); }
       setMsg('内置浏览器与视觉模型设置已保存');
     } else if (st) {

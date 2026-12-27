@@ -61,6 +61,12 @@ test('buildSidecarEnv：未配置 AI 时清空宿主 LLM_*，并发非法/越界
   assert.equal(buildSidecarEnv({ baseEnv: {}, port: 1, userDataDir: 'u', agent: { maxConcurrent: Infinity } }).MAX_CONCURRENT_RUNS, '3');
 });
 
+test('buildSidecarEnv：agent.chromePath 非空映射为 CHROME_PATH，空白时不强行设置', () => {
+  assert.equal(buildSidecarEnv({ baseEnv: {}, port: 1, userDataDir: 'u', agent: { chromePath: '  D:\\Chrome\\chrome.exe ' } }).CHROME_PATH, 'D:\\Chrome\\chrome.exe');
+  assert.equal(buildSidecarEnv({ baseEnv: {}, port: 1, userDataDir: 'u', agent: { chromePath: '   ' } }).CHROME_PATH, undefined);
+  assert.equal(buildSidecarEnv({ baseEnv: {}, port: 1, userDataDir: 'u' }).CHROME_PATH, undefined);
+});
+
 test('sanitizeAiKey 去除空白、零宽字符与引号', () => {
   assert.equal(sanitizeAiKey(' sk-\u200bA1 "\n` '), 'sk-A1');
   assert.equal(sanitizeAiKey(null), '');

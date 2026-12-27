@@ -12,7 +12,7 @@ SetCompressorDictSize 64
 ; 快捷方式显示名：只叫 FrameGlean（去掉“拾帧”）；应用名/安装包名/开始菜单文件夹/卸载项等保持 APP_NAME 不变
 !define SHORTCUT_NAME "FrameGlean"
 !define APP_EXE "FrameGlean.exe"
-!define APP_VERSION "2.2.1"
+!define APP_VERSION "2.2.2"
 !define APP_PUBLISHER "小拙"
 !define APP_ID "FrameGlean"
 !define APP_URL "https://github.com/luofu125/frameglean"
@@ -26,7 +26,7 @@ InstallDir "$LOCALAPPDATA\Programs\FrameGlean"
 InstallDirRegKey HKCU "Software\${APP_ID}" "InstallDir"
 RequestExecutionLevel user
 
-VIProductVersion "2.2.1.0"
+VIProductVersion "2.2.2.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} 安装程序"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"

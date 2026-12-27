@@ -29,7 +29,7 @@ const EXPECTED_API_KEYS = [
   'emergeState', 'emergeVision', 'getConfig', 'getDirs', 'info', 'md5', 'onAsrProgress', 'onAutorun',
   'onLog', 'onModelProgress', 'onOpenFile', 'onPrefillOut', 'onPrefillUrl', 'onProgress',
   'onSelectTool', 'onUpdaterFound', 'onUpdaterState', 'onWbAuto', 'onWbRefresh', 'openDir',
-  'openMedia', 'openPath', 'pathForFile', 'pickDir', 'probe', 'remux', 'resolveUrl', 'reveal', 'run',
+  'openBrowserExe', 'openMedia', 'openPath', 'pathForFile', 'pickDir', 'probe', 'remux', 'resolveUrl', 'reveal', 'run',
   'saveFile', 'saveTo', 'setConfig', 'stat', 'updateYtdlp', 'updaterCancel', 'updaterCheck',
   'updaterDownload', 'updaterInstall', 'updaterOpenRelease', 'updaterState', 'wbAutoDecompose',
   'wbMutate', 'wbOpen', 'wbPick', 'wbPrompt', 'wbRefresh', 'wbState', 'wbStats', 'ytdlpSites',

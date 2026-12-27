@@ -14,6 +14,46 @@ const { buildSidecarEnv, resolveSidecarDir } = require('./emerge-env');
 const APP_ROOT = path.resolve(__dirname, '..', '..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * 把侧车日志尾部整理成可读的错误摘要（供侧车启动失败/超时时抛给用户）：
+ * - 去掉 ╔══╗ 装饰框线与半行碎片；
+ * - 优先保留「启动失败 / Error / Executable / 未找到」等根因行放在最前（不被截尾吃掉）；
+ * - 若识别到 Playwright 缺浏览器内核提示（npx playwright install），直接给出中文解释与设置入口。
+ */
+function summarizeSidecarLines(lines, maxLen = 600) {
+  const rawList = (Array.isArray(lines) ? lines : []).map((s) => String(s || '')).filter(Boolean);
+  const joinedAll = rawList.join('\n');
+  const clean = [];
+  for (const raw of rawList) {
+    let s = raw.replace(/[│║]/g, ' ').replace(/\s+/g, ' ').trim();
+    s = s.replace(/^[─═\-_=]+|[─═\-_=]+$/g, '').trim();
+    if (!s) continue;
+    if (/^[╔╗╚╝┌┐└┘├┤┬┴┼\s═─\-_=]+$/.test(s)) continue;
+    // Playwright 缺内核横幅的固定尾行：已由中文根因说明替代，避免混入摘要
+    if (/npx playwright install|<3\s*Playwright Team|Looks like Playwright was just installed/i.test(s)) continue;
+    if (clean[clean.length - 1] !== s) clean.push(s);
+  }
+  const missingBrowser = /npx playwright install|Executable doesn't exist|chrome-headless-shell|ms-playwright/i.test(joinedAll);
+  const execPathMatch = joinedAll.match(/Executable doesn't exist at ([^\r\n|]+?)(?:\s*\||\s*$)/);
+
+  const priority = [];
+  if (missingBrowser) {
+    priority.push('未找到浏览器程序：内置包只含 playwright-core 驱动、未内置浏览器内核，且侧车未找到本机 Chrome/Edge（可在「设置 → 内置浏览器与视觉」指定 chrome.exe 路径）');
+    if (execPathMatch) priority.push(`Playwright 查找路径：${execPathMatch[1].trim()}`);
+  }
+  for (const s of clean) {
+    if (/启动失败|失败：|Error|错误|未找到|不存在|Executable doesn't exist/i.test(s) && !priority.includes(s)) {
+      priority.push(s);
+      if (priority.length >= (missingBrowser ? 4 : 5)) break;
+    }
+  }
+  for (const s of clean.slice(-2).reverse()) {
+    if (!priority.includes(s) && priority.length < 6) priority.push(s);
+  }
+  const out = (priority.length ? priority : clean.slice(-4)).join(' | ');
+  return out.length > maxLen ? out.slice(0, maxLen) + '…' : out;
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
@@ -126,20 +166,41 @@ class SidecarProcess {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.proc = child;
+    let outBuf = '';
+    let errBuf = '';
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (d) => { for (const l of d.split(/\r?\n/)) this.log(l); });
-    child.stderr.on('data', (d) => { for (const l of d.split(/\r?\n/)) this.log(l); });
+    const flushRest = () => {
+      if (outBuf) { this.log(outBuf); outBuf = ''; }
+      if (errBuf) { this.log(errBuf); errBuf = ''; }
+    };
+    child.stdout.on('data', (d) => {
+      const parts = (outBuf + d).split(/\r?\n/);
+      outBuf = parts.pop() || '';
+      for (const l of parts) this.log(l);
+    });
+    child.stderr.on('data', (d) => {
+      const parts = (errBuf + d).split(/\r?\n/);
+      errBuf = parts.pop() || '';
+      for (const l of parts) this.log(l);
+    });
     child.on('error', (e) => this.log(`[侧车启动失败] ${e.message}`));
-    child.on('exit', (code, signal) => {
-      this.log(`[侧车退出] code=${code} signal=${signal}`);
-      if (this.proc === child) { this.proc = null; this.baseUrl = null; }
+    const closed = new Promise((resolve) => {
+      child.once('close', (code, signal) => {
+        flushRest();
+        this.log(`[侧车退出] code=${code} signal=${signal}`);
+        if (this.proc === child) { this.proc = null; this.baseUrl = null; }
+        resolve({ code, signal });
+      });
     });
 
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
-        throw new Error('内置浏览器侧车启动失败（退出码 ' + child.exitCode + '）：' + this.lastLines.slice(-5).join(' | ').slice(-400));
+        // 'exit' 触发时 stdio 数据可能尚未读完，最多再等 200ms（或 'close' 到来）把根因行收齐
+        await Promise.race([closed, new Promise((r) => setTimeout(r, 200))]);
+        flushRest();
+        throw new Error('内置浏览器侧车启动失败（退出码 ' + child.exitCode + '）：' + summarizeSidecarLines(this.lastLines));
       }
       try {
         const r = await this.fetchImpl(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500) });
@@ -152,7 +213,7 @@ class SidecarProcess {
       await this.sleep(250);
     }
     try { this._killTree(child.pid); } catch (_) {}
-    throw new Error('内置浏览器侧车启动超时（30s）：' + this.lastLines.slice(-5).join(' | ').slice(-400));
+    throw new Error('内置浏览器侧车启动超时（30s）：' + summarizeSidecarLines(this.lastLines));
   }
 
   _killTree(pid) {
@@ -178,4 +239,4 @@ class SidecarProcess {
   }
 }
 
-module.exports = { SidecarProcess, freePort, APP_ROOT };
+module.exports = { SidecarProcess, freePort, APP_ROOT, summarizeSidecarLines };
