@@ -2,7 +2,7 @@
 
 ## v2.2.2（2026-12-27）— 内置浏览器懒启动、浏览器路径可配置与报错根因可读化
 
-针对在未安装 Chrome / Edge（或浏览器装在非标准目录）的电脑上，AI 工作台红屏提示「内置浏览器侧车启动失败（退出码 1）：… npx playwright install …」的问题做根因修复。**设计保持不变：内置包只含 `playwright-core` 驱动、不捆绑浏览器内核**（避免安装包额外增大 100MB 以上，并复用用户本机 Chrome 登录态），本版修复的是「找不到浏览器时的容错、查找与报错方式」。
+针对在未安装 Chrome / Edge（或浏览器装在非标准目录）的电脑上，AI 工作台红屏提示「内置浏览器侧车启动失败（退出码 1）：… npx playwright install …」的问题做根因修复。**设计保持不变：内置包只含 `playwright-core` 驱动、不捆绑浏览器内核**（避免安装包额外增大 100MB 以上，并复用用户本机 Chrome 登录态），本版修复的是「找不到浏览器时的容错、查找与报错方式」。**本版已推送 GitHub 并以 `v2.2.2` Latest 发布**（Windows 正式版；Android v2.4.0 保持 Pre-release）。
 
 ### 修复与改进
 
@@ -20,6 +20,12 @@
 - 新增侧车单测 `browser-lazy.test.mjs`（懒启动 init 不拉起浏览器、显式路径优先与过滤、错误中文化不残留框线）；涌现浏览器 `npm test` **36/36**，真实 Chrome `test:e2e` **11/11**、`test:spaces` **2/2**。
 - 新增宿主单测与实时测试 `sidecar-browser-lazy.test.js`：用「存在但不可执行的假 chrome.exe」作为 `CHROME_PATH` 拉起真实侧车，验证 `/healthz` 与 `/api/spaces` 正常、`POST /api/spaces` 返回浏览器错误 JSON 后 `/healthz` 依然健康且进程不退出；并测试 `summarizeSidecarLines` 摘要、`agent.chromePath → CHROME_PATH` 映射与更新后的 `window.api` 契约快照。宿主 `npm test` **29/29**，镜像哈希 **28 项一致**。
 - 真实 Electron 开发版设置页冒烟：浏览器路径输入框/浏览…/清空自动渲染正常，`agent.chromePath` 保存、清空、重开页签回填与中英文切换均通过。
+
+### 发布物（GitHub `v2.2.2` Latest）
+
+- `FrameGlean-2.2.2-windows-amd64-setup.exe`：228,924,027 B，SHA-256 `c2f96f79b38834d879f20383f2c51d01278449ad5fc2f5f669dc513b13946164`
+- `FrameGlean-2.2.2-windows-amd64-portable.zip`：294,677,422 B（185 项），SHA-256 `e735bc024e3a7443d7aa92996659c47dfc61b6dc62e205ed7014fc73099a6537`
+- `FrameGlean-2.2.2-SHA256SUMS`（217 B，`sha256sum -c` 两项 OK）；本地备份在 `E:\涌现\发布\`，旧 `v2.2.1` / `v2.2.0` 产物未改动。
 
 ---
 

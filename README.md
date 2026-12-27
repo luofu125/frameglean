@@ -29,6 +29,7 @@
 - **文案提取**：内置 whisper.cpp 离线语音识别，输出带时间轴的字幕，支持双语对照与模型在线下载。
 - **内容工作台**：爆款库、素材管理看板、对标账号、数据复盘；数据落在本地 `state.json` 与 Markdown 镜像。
 - **内置浏览器采集（Windows，2026-12-27 维护更新）**：「存入爆款库」自动调起本机无头 Chrome/Edge 侧车（涌现浏览器）打开作品页 → 截图 → 页面 DOM + 本地视觉模型识别 → 回填标题/作者/点赞/评论/收藏/转发/文案；遇登录弹窗先自动点右上角 × 关闭继续读取，关不掉才在面板里扫码（仅首次）；只补空/零值，不覆盖手填数据。「浏览器打开」「刷新数据」保留原样。
+- **内置浏览器容错与路径设置（Windows，v2.2.2）**：侧车懒启动浏览器，没装 Chrome/Edge 或路径异常时仅当前操作返回可读中文错误，不再拖垮采集与 AI 接口；「设置 → 内置浏览器与视觉」可点「浏览…」手动指定 chrome.exe / msedge.exe。
 - **应用内更新**：关于页可检查更新；安装版自动下载、校验并静默升级，便携版跳转发布页。
 - **中英文界面**：关于页可切换 简体中文 / English，即时生效。
 - **Android 手机版功能（v2.4.0）**：沿用首页 4 页签 + 抽屉交互，补齐 OpenAI 兼容 AI 设置与爆款库五段 AI 拆解、抖音 / 哔哩哔哩 / 直链解析加固与自定义解析服务、下载线程 1–32 设置与三通道预览（单流直连 / 双流从属同步）、字幕 AI 翻译与桌面同源导出格式、应用内下载并安装 APK（SHA-256 校验）；并新增**轻量 AI 工作台**（本机 WebView + OpenAI 兼容模型 + 实时接管与中文输入）与 **Horizon 资讯雷达**（RSS / Google News / Hacker News / GitHub Trending → AI 评分 → 本地 Markdown 简报）。
@@ -41,8 +42,8 @@
 
 | 平台 | 最新发布与下载 | 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | **v2.2.1（正式版 Latest）**：[安装包 setup.exe](https://github.com/luofu125/frameglean/releases/download/v2.2.1/FrameGlean-2.2.1-windows-amd64-setup.exe) · [免安装 portable.zip](https://github.com/luofu125/frameglean/releases/download/v2.2.1/FrameGlean-2.2.1-windows-amd64-portable.zip) · [SHA256SUMS](https://github.com/luofu125/frameglean/releases/download/v2.2.1/FrameGlean-2.2.1-SHA256SUMS) | 安装版按用户安装到 `%LOCALAPPDATA%\Programs\FrameGlean`，带桌面与开始菜单快捷方式；免安装版解压即用，删目录即卸载。支持应用内自更新到 v2.2.1。 |
-| Android 8.0+（arm64） | **v2.4.0（预发布 Pre-release）**：[下载 APK](https://github.com/luofu125/frameglean/releases/download/v2.4.0/FrameGlean-2.4.0-android-arm64.apk) · [SHA256SUMS](https://github.com/luofu125/frameglean/releases/download/v2.4.0/FrameGlean-2.4.0-SHA256SUMS) · [发布说明](https://github.com/luofu125/frameglean/releases/tag/v2.4.0) | 补齐 OpenAI 兼容 AI 与拆解、Horizon 资讯雷达、轻量 AI 工作台、三通道预览与线程设置、应用内更新。签名证书与 v2.3.0 / v2.4.0 相同，已装旧版可直接覆盖安装。保持预发布是因为桌面当前版本为 v2.2.1，避免 `releases/latest` 指向无 Windows 安装包的版本。 |
+| Windows 10 / 11 x64 | **v2.2.2（正式版 Latest）**：[安装包 setup.exe](https://github.com/luofu125/frameglean/releases/download/v2.2.2/FrameGlean-2.2.2-windows-amd64-setup.exe) · [免安装 portable.zip](https://github.com/luofu125/frameglean/releases/download/v2.2.2/FrameGlean-2.2.2-windows-amd64-portable.zip) · [SHA256SUMS](https://github.com/luofu125/frameglean/releases/download/v2.2.2/FrameGlean-2.2.2-SHA256SUMS) | 安装版按用户安装到 `%LOCALAPPDATA%\Programs\FrameGlean`，带桌面与开始菜单快捷方式；免安装版解压即用，删目录即卸载。支持应用内自更新到 v2.2.2。 |
+| Android 8.0+（arm64） | **v2.4.0（预发布 Pre-release）**：[下载 APK](https://github.com/luofu125/frameglean/releases/download/v2.4.0/FrameGlean-2.4.0-android-arm64.apk) · [SHA256SUMS](https://github.com/luofu125/frameglean/releases/download/v2.4.0/FrameGlean-2.4.0-SHA256SUMS) · [发布说明](https://github.com/luofu125/frameglean/releases/tag/v2.4.0) | 补齐 OpenAI 兼容 AI 与拆解、Horizon 资讯雷达、轻量 AI 工作台、三通道预览与线程设置、应用内更新。签名证书与 v2.3.0 / v2.4.0 相同，已装旧版可直接覆盖安装。保持预发布是因为桌面当前版本为 v2.2.2，避免 `releases/latest` 指向无 Windows 安装包的版本。 |
 
 **首次运行（Windows）**：程序未做数字签名，Windows SmartScreen 提示时点「更多信息」→「仍要运行」。
 
@@ -119,7 +120,7 @@ cd android
 - release APK 内置 `lib/arm64-v8a/`（ffmpeg-kit + `libframeglean_asr.so`）与 `assets/ggml-base-q5_1.bin`（base 语音模型），体积约 108 MB。
 - 其余语音模型（small 及以上）在应用内「在线更新」按需下载。
 - 在本机便携工具链环境（`E://涌现//工具//frameglean-android//env.sh`）下用 `source .../env.sh` 后执行 `fgtest` 跑单测（不要用裸 `gradle test`，JDK17 @argfile 编码会导致找不到 `GradleWorkerMain`），用 `fgbuild assembleRelease` 打签名包。
-- `android/app/build.gradle.kts` 的 `versionName` / `versionCode` 按手机端独立节奏递增（当前 v2.4.0 = `20400`；桌面端为 v2.2.1）。离线 Robolectric 路径支持 `-ProbolectricDir` > `ROBOLECTRIC_DIR` 环境变量 > 默认工具目录。
+- `android/app/build.gradle.kts` 的 `versionName` / `versionCode` 按手机端独立节奏递增（当前 v2.4.0 = `20400`；桌面端为 v2.2.2）。离线 Robolectric 路径支持 `-ProbolectricDir` > `ROBOLECTRIC_DIR` 环境变量 > 默认工具目录。
 - Android 更新检查查询 GitHub `/releases` 列表（含预发布版）并筛选带 Android arm64 APK 的版本（`releases/latest` 只返回正式版 Windows，会漏掉 Android 预发布）；下载 APK 后校验 `SHA256SUMS`，通过 `FileProvider` 调起系统安装（首次需授予「安装未知应用」权限）。
 - 应用默认禁止公网明文 HTTP（`networkSecurityConfig`），仅放行 `127.0.0.1` / `localhost` / `10.0.2.2` 供本机 Ollama `http://127.0.0.1:11434/v1` 使用。
 
