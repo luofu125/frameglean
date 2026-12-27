@@ -1,8 +1,8 @@
 # Changelog
 
-## v2.4.0（Android · 2026-12-27）— 功能对齐补课 + Horizon 资讯雷达 + 轻量 AI 工作台（本地候选）
+## v2.4.0（Android · 2026-12-27）— 功能对齐补课 + Horizon 资讯雷达 + 轻量 AI 工作台（Android 预发布）
 
-按《手机版开源发布-项目计划书》DEC-01～DEC-13 与本轮确认的合并范围，将原计划的 v2.4.0 对齐补课（DEC-06/07/08）与 Horizon 轻量雷达（DEC-03/09/12）合并交付为一个 Android 版本，并补上预览下载设置、应用内 APK 更新与轻量 AI 工作台。**本版仅在本机完成构建与验证，尚未推送 GitHub、未创建远端 Release**；线上 Android `v2.3.0` 仍为 pre-release，Windows `releases/latest` 仍为 `v2.2.0`。
+按《手机版开源发布-项目计划书》DEC-01～DEC-13 与本轮确认的合并范围，将原计划的 v2.4.0 对齐补课（DEC-06/07/08）与 Horizon 轻量雷达（DEC-03/09/12）合并交付为一个 Android 版本，并补上预览下载设置、应用内 APK 更新与轻量 AI 工作台。**本版已推送 GitHub 并以 Pre-release 发布**（因桌面版为 `v2.2.1`、`v2.4.0` 无同名 Windows 安装包，保持预发布以保护 Windows 自更新的 `releases/latest`）；Windows 正式版 `releases/latest` 为 **`v2.2.1`**，Android 上一预发布 `v2.3.0` 保留未动。
 
 ### 新增
 

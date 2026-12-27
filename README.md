@@ -37,12 +37,12 @@
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/luofu125/frameglean/releases/latest) 获取最新版本。
+从 [GitHub Releases](https://github.com/luofu125/frameglean/releases) 获取最新版本。
 
-| 平台 | 安装包 | 说明 |
+| 平台 | 最新发布与下载 | 说明 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | 安装包（`.exe`）或免安装（`.zip`） | 安装版按用户安装到 `%LOCALAPPDATA%\Programs\FrameGlean`，带桌面与开始菜单快捷方式；免安装版解压即用，删目录即卸载。 |
-| Android 8.0+（arm64） | APK（`FrameGlean-<版本>-android-arm64.apk`） | 全功能版。首次安装需在系统里允许「安装未知应用」。线上最新预发布仍为 v2.3.0（自签名，与 v2.4.0 同一证书可覆盖升级）。v2.4.0（补齐 AI、Horizon 雷达、AI 工作台、预览下载设置与应用内更新）当前为本机已验证的候选构建，尚未上传 GitHub。 |
+| Windows 10 / 11 x64 | **v2.2.1（正式版 Latest）**：[安装包 setup.exe](https://github.com/luofu125/frameglean/releases/download/v2.2.1/FrameGlean-2.2.1-windows-amd64-setup.exe) · [免安装 portable.zip](https://github.com/luofu125/frameglean/releases/download/v2.2.1/FrameGlean-2.2.1-windows-amd64-portable.zip) · [SHA256SUMS](https://github.com/luofu125/frameglean/releases/download/v2.2.1/FrameGlean-2.2.1-SHA256SUMS) | 安装版按用户安装到 `%LOCALAPPDATA%\Programs\FrameGlean`，带桌面与开始菜单快捷方式；免安装版解压即用，删目录即卸载。支持应用内自更新到 v2.2.1。 |
+| Android 8.0+（arm64） | **v2.4.0（预发布 Pre-release）**：[下载 APK](https://github.com/luofu125/frameglean/releases/download/v2.4.0/FrameGlean-2.4.0-android-arm64.apk) · [SHA256SUMS](https://github.com/luofu125/frameglean/releases/download/v2.4.0/FrameGlean-2.4.0-SHA256SUMS) · [发布说明](https://github.com/luofu125/frameglean/releases/tag/v2.4.0) | 补齐 OpenAI 兼容 AI 与拆解、Horizon 资讯雷达、轻量 AI 工作台、三通道预览与线程设置、应用内更新。签名证书与 v2.3.0 / v2.4.0 相同，已装旧版可直接覆盖安装。保持预发布是因为桌面当前版本为 v2.2.1，避免 `releases/latest` 指向无 Windows 安装包的版本。 |
 
 **首次运行（Windows）**：程序未做数字签名，Windows SmartScreen 提示时点「更多信息」→「仍要运行」。
 
