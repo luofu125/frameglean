@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-27 — AI 浏览（参考 ego lite 形态）与统一设置 · 标题栏 ffmpeg 信息移入设置
+
+### 新增
+
+- **AI 浏览（左侧栏「AI → AI 浏览」，`renderer/ai.js`）**：把内置涌现浏览器侧车的自主 Agent 能力做成 FrameGlean 原生界面（暗色铜色美学，形态参考 ego lite 的 Spaces + 任务现场）：
+  - **Spaces 总览**：空间卡片（实时状态徽章、最新截图/占位画面、引擎与策略标签、运行中任务的快捷取消）、「+ 新建任务」卡片、最近任务列表；未连接侧车时给「重试连接 / 打开设置」入口。
+  - **新建任务**：目标（必填）、起始 URL（可选）、执行方式（AI 模型 / 离线演示策略，未配置模型时默认演示策略）、最大步骤（1–60，默认 24）。
+  - **任务现场**：顶部常驻当前目标与状态徽章（排队中/运行中/等待人工/已完成/失败/已取消）+ 取消 / 再跑一次 / 返回总览；左侧实时画面（浏览器框 + 地址栏 URL + 最新截图）与指标（步数、工具调用、模型调用、Token、耗时、事件数、截图状态）；右侧分步骤卡片（思考/说明、工具名、参数、状态、耗时、可展开返回、红色错误块）+ 可折叠原始事件 JSON。
+  - **错误与人工接管**：失败时顶部红色错误横幅展示具体原因（模型接口连接失败、HTTP 状态码、工具连续失败熔断等），对应步骤调用同步标红；`handoff` 进入 `waiting_user` 时展示说明输入框与「我已完成，继续执行」在原空间续跑。
+  - **轮询与状态保护**：自适应轮询（Spaces 空闲 1.8s / 有活动任务 0.9s；任务现场运行中 0.6s、排队 0.65s、等待人工 1.3s、终态 3s），丢弃过期响应，签名去重避免输入框重建丢焦点；切换到其他工具再切回保留现场；新增 `i18n.js` 英文词条与动态正则，英文界面无中文残留。
+- **统一设置（`renderer/settings.js`）**：标题栏右上角与侧栏底部各有一个「设置」入口，集中所有已有可修改项，分 6 个页签：
+  - `通用`：界面语言、自动检查更新、默认保存位置（`videoDir` 下载视频目录 / `subDir` 字幕目录：更改 / 打开 / 恢复默认，复用 `path:getDirs` / `path:pickDir` / `shell:open` / `config:set`）、关于与免责声明入口；
+  - `AI 模型`：`ai.baseUrl` / `model` / `apiKey` / `preset`（智谱 GLM-4.7-Flash、DeepSeek、硅基流动、Ollama 本地预设，Key 留空保留旧值，掩码提示，显示/隐藏切换，保存与测试连通）；与爆款库「一键拆解」共用配置；
+  - `链接解析`：`customEndpoint` 自定义解析服务地址；
+  - `下载与预览`：`download.maxThreads`（1–32）/ `startThreads` / `chunkKB` / `autoExpand` 与 `preview.channel`（与链接页设置面板共用同一份配置）；
+  - `内置浏览器与视觉`：`vision`（baseUrl、model、llama-server 路径、模型 .gguf、mmproj、端口、GPU 层数、上下文长度、超时、autostart），带视觉模型状态检测；
+  - `环境与路径`：ffmpeg / ffprobe / yt-dlp 路径与状态（一键复制）、ffmpeg 版本、应用版本、userData 目录、更新 yt-dlp、内容工作台目录（`workbenchDir` 更换位置 / 打开文件夹）。
+
+### 调整
+
+- **标题栏与侧栏底部不再显示 ffmpeg 信息**：`renderer/index.html` 移除 `#ffVersion` / `#envInfo` 展示与 `app.js` 对应写入；标题栏右侧只保留应用名/版本与「设置」按钮。ffmpeg 路径与版本移入「设置 → 环境与路径」。`app:info` 的 `version` 字段保留供环境页展示。
+- **AI 配置与视觉配置热生效**：`main.js` 新增 `normVision` 并在 `config:get` / `config:set` 中返回规范化 `vision`；`ai:config` 支持 patch 合并并返回 `preset`；AI 或 `vision` 配置保存后调用 `EmergeBridge.restartIfIdle()`（无排队/运行中任务时重启侧车加载新配置）。
+- **侧车桥 `emerge.js` 扩展**：新增 `_request` 通用请求（超时与 JSON 错误解析）、`_abs` 截图 URL 绝对化、`aiStatus/aiRuns/aiRun/aiCreate/aiCancel/aiResume/aiSpaces/restartIfIdle`；侧车启动时注入 `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` / `LLM_PROVIDER`（读取 `config.json` 的 `ai`，与 AI 拆解共用），`vision` 映射为 `VISION_*` 环境变量；新增对应 IPC `emerge:aiStatus|aiRuns|aiRun|aiCreate|aiCancel|aiResume|aiSpaces` 与 preload 绑定。
+
+### 验证
+
+- 侧车单测 `npm test` 20/20 通过；新增可复跑 UI 自动化 `test/frameglean-ai-ui.mjs`（`npm run test:frameglean-ai`）与 `test/frameglean-ai-err.mjs`（`npm run test:frameglean-ai-err`），支持开发版与 `FG_PACKAGED=1` 打包版。
+- 安装版（`%LOCALAPPDATA%\Programs\FrameGlean`）与绿色版（`E:\视频提取\FrameGlean`）打包态冒烟：标题栏无 ffmpeg、6 个设置页签切换正常、保存目录回显与恢复默认落盘正确、通用页英文零中文残留（语言按钮「中文」除外）、下载设置保存（`maxThreads=12/startThreads=4/chunkKB=512`）；离线演示任务约 1.4s 完成，结果含「星海 Pro 无线耳机 / ¥299」，6 步 6 次工具调用、截图正常；不可达模型（`127.0.0.1:9`）任务进入「失败」并显示错误横幅与失败调用；全程 0 `pageerror`。
+
 ## 2026-12-27 — 预览通道重构（本地合流 / 双流从属同步 / 下载线程 1–32 可调）
 
 ### 新增

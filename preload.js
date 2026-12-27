@@ -114,6 +114,15 @@ contextBridge.exposeInMainWorld('api', {
   emergeApply: (payload) => ipcRenderer.invoke('emerge:apply', payload),
   emergeVision: () => ipcRenderer.invoke('emerge:vision'),
 
+  /* AI 浏览（涌现浏览器侧车 · Spaces / 任务 / 事件流） */
+  emergeAiStatus: () => ipcRenderer.invoke('emerge:aiStatus'),
+  emergeAiRuns: () => ipcRenderer.invoke('emerge:aiRuns'),
+  emergeAiRun: (payload) => ipcRenderer.invoke('emerge:aiRun', payload),
+  emergeAiCreate: (payload) => ipcRenderer.invoke('emerge:aiCreate', payload),
+  emergeAiCancel: (payload) => ipcRenderer.invoke('emerge:aiCancel', payload),
+  emergeAiResume: (payload) => ipcRenderer.invoke('emerge:aiResume', payload),
+  emergeAiSpaces: () => ipcRenderer.invoke('emerge:aiSpaces'),
+
   /* 应用更新 */
   updaterCheck: () => ipcRenderer.invoke('updater:check'),
   updaterDownload: () => ipcRenderer.invoke('updater:download'),

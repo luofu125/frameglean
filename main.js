@@ -52,6 +52,9 @@ function getEmerge() {
           return (c && c.vision) || {};
         } catch (_) { return {}; }
       },
+      getAi: () => {
+        try { return readConfig().ai || {}; } catch (_) { return {}; }
+      },
       log: (line) => {
         try {
           if (/失败|错误|超时|Error|error|退出/.test(line)) console.log('[emerge] ' + line);
@@ -479,8 +482,10 @@ ipcMain.handle('app:info', async () => {
     ffprobe: FFPROBE,
     version,
     ytdlp: !!ytdlp.findYtdlp(),
+    ytdlpPath: ytdlp.findYtdlp() || '',
     platform: process.platform,
     appVersion: app.getVersion(),
+    userData: app.getPath('userData'),
   };
 });
 
@@ -1222,6 +1227,51 @@ ipcMain.handle('emerge:vision', async () => {
   catch (e) { return { ok: false, error: e.message || String(e) }; }
 });
 
+/* ---------------- AI 浏览（涌现浏览器侧车 · Spaces / 任务 / 事件流） ---------------- */
+ipcMain.handle('emerge:aiStatus', async () => {
+  try {
+    const h = await getEmerge().aiStatus();
+    const ai = readConfig().ai || {};
+    return {
+      ok: true,
+      ...h,
+      llmConfigured: !!(ai.baseUrl && ai.model),
+      llmModel: ai.model || '',
+      llmBaseUrl: ai.baseUrl || '',
+    };
+  } catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiRuns', async () => {
+  try { return { ok: true, ...(await getEmerge().aiRuns()) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiRun', async (_e, { id } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiRun(id)) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiCreate', async (_e, payload = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiCreate(payload)) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiCancel', async (_e, { id } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiCancel(id)) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiResume', async (_e, { id, note } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiResume(id, note || '')) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaces', async () => {
+  try { return { ok: true, ...(await getEmerge().aiSpaces()) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
 /** 把采集字段回填到爆款条目：只补空/零值，保留用户手填数据 */
 ipcMain.handle('emerge:apply', async (_e, { viralId, fields, session } = {}) => wbSerialize(async () => {
   const s = wb.load();
@@ -1366,6 +1416,8 @@ ipcMain.handle('ai:config', async (_e, patch) => {
     const c = readConfig();
     c.ai = { ...(c.ai || {}), ...patch };
     writeConfig(c);
+    // AI 模型变更：内置浏览器侧车空闲时重启，让 AI 浏览用上新接口
+    try { await getEmerge().restartIfIdle(); } catch (_) {}
   }
   const ai = aiConf();
   return {
@@ -1691,6 +1743,25 @@ function normPreview(raw) {
   return { channel: PREVIEW_CHANNELS.includes(p.channel) ? p.channel : 'auto' };
 }
 
+/* 内置浏览器与视觉模型设置（写入 config.json 的 vision；emerge 侧车通过 env 消费） */
+function normVision(raw) {
+  const v = raw && typeof raw === 'object' ? raw : {};
+  const str = (x, max) => String(x == null ? '' : x).trim().slice(0, max);
+  return {
+    baseUrl: str(v.baseUrl, 500),
+    model: str(v.model, 120),
+    apiKey: str(v.apiKey, 500),
+    server: str(v.server, 500),
+    modelPath: str(v.modelPath, 500),
+    mmprojPath: str(v.mmprojPath, 500),
+    port: clampInt(v.port, 1, 65535, 8081),
+    gpuLayers: clampInt(v.gpuLayers, 0, 999, 99),
+    ctxSize: clampInt(v.ctxSize, 256, 262144, 8192),
+    timeoutMs: clampInt(v.timeoutMs, 5000, 600000, 120000),
+    autostart: v.autostart !== false,
+  };
+}
+
 function downloadOpts() {
   const d = normDownload(readConfig().download);
   return {
@@ -1709,6 +1780,7 @@ ipcMain.handle('config:get', async () => {
     language: c.language === 'en' ? 'en' : 'zh',
     download: normDownload(c.download),
     preview: normPreview(c.preview),
+    vision: normVision(c.vision),
   };
 });
 
@@ -1718,13 +1790,21 @@ ipcMain.handle('config:set', async (_e, patch) => {
   const c = { ...prev, ...p };
   if ('download' in p) c.download = normDownload({ ...(prev.download || {}), ...(p.download || {}) });
   if ('preview' in p) c.preview = normPreview({ ...(prev.preview || {}), ...(p.preview || {}) });
+  if ('vision' in p) c.vision = normVision({ ...(prev.vision || {}), ...(p.vision || {}) });
   const ok = writeConfig(c);
   setCustomEndpoint(c.customEndpoint || '');
+  // 视觉模型配置变更：内置浏览器侧车空闲时重启，下次调用自动用新配置拉起
+  if (ok && 'vision' in p) {
+    try { await getEmerge().restartIfIdle(); } catch (_) {}
+  }
   return {
     ok,
     customEndpoint: c.customEndpoint || '',
+    autoCheckUpdate: c.autoCheckUpdate !== false,
+    language: c.language === 'en' ? 'en' : 'zh',
     download: normDownload(c.download),
     preview: normPreview(c.preview),
+    vision: normVision(c.vision),
   };
 });
 

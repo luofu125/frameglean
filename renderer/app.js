@@ -83,6 +83,8 @@ const I = {
   board: '<rect x="3" y="4.5" width="5" height="15" rx="1.6"/><rect x="9.5" y="4.5" width="5" height="10" rx="1.6"/><rect x="16" y="4.5" width="5" height="13" rx="1.6"/>',
   target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
   chart: '<path d="M4 20V4"/><path d="M4 20h16"/><rect x="7" y="12" width="3" height="5" rx="1"/><rect x="12" y="8" width="3" height="9" rx="1"/><rect x="17" y="14" width="3" height="3" rx="1"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.5 4 5.6 4 9s-1.4 6.5-4 9c-2.6-2.5-4-5.6-4-9s1.4-6.5 4-9z"/>',
+  settings: '<circle cx="12" cy="12" r="3.1"/><path d="M19.2 14.6a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.97 1.47V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.47-.97H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.46-1.05 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.08a1.6 1.6 0 0 0 .97-1.47V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 .97 1.47 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.08a1.6 1.6 0 0 0 1.47.97H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.7.97z"/>',
 };
 
 function svg(path, cls) {
@@ -97,6 +99,17 @@ const NEEDS_VIDEO = (i) => !!(i && i.video);
 const NEEDS_ANY = (i) => !!i;
 
 const TOOLS = [
+  /* ---------------- AI ---------------- */
+  {
+    id: 'ai-browser',
+    name: 'AI 浏览',
+    group: 'AI',
+    icon: 'globe',
+    desc: '面向 AI 自主使用的内置浏览器：给目标，AI 自己打开网页、操作并交付',
+    fields: [],
+    custom: true,
+  },
+
   /* ---------------- 链接 ---------------- */
   {
     id: 'url-extract',
@@ -727,7 +740,7 @@ const TOOLS = [
 ];
 
 // 内容工作台放最前：它是日常入口，视频工具是它上游的取材环节
-const GROUPS = ['内容', '链接', '分析', '提取', '转换', '画面', '时间', '关于'];
+const GROUPS = ['AI', '内容', '链接', '分析', '提取', '转换', '画面', '时间', '关于'];
 
 /* ==================================================================
  * 状态
@@ -776,8 +789,8 @@ const el = {
   dockCount: $('dockCount'),
   dock: $('dock'),
   dropVeil: $('dropVeil'),
-  ffVersion: $('ffVersion'),
-  envInfo: $('envInfo'),
+  work: document.querySelector('.work'),
+  workHead: document.querySelector('.work-head'),
   runbar: $('runbar'),
 };
 
@@ -831,9 +844,7 @@ async function init() {
     if (cfg && cfg.download) state.av.download = { ...state.av.download, ...cfg.download };
     if (cfg && cfg.preview) state.av.preview = { ...state.av.preview, ...cfg.preview };
   } catch (_) { /* 读不到就默认中文 */ }
-  const ver = (info.version || '').replace(/\s+/g, ' ').replace(/^ffmpeg\s+version\s+/i, '');
-  el.ffVersion.textContent = 'ffmpeg ' + ver.slice(0, 44);
-  el.envInfo.textContent = info.ffmpeg;
+  // ffmpeg 路径与版本已从标题栏/侧栏移除，统一收进「设置 → 环境与路径」
   // 标题栏版本胶囊跟随 app 版本（package.json）
   const verPill = $('verPill');
   if (verPill && info.appVersion) verPill.textContent = 'v' + info.appVersion;
@@ -900,8 +911,13 @@ function selectTool(id) {
 
   // 切工具一律回到常规工作区（文案提取视图由「解析文案」单独推进）
   showSubView(false);
-  // 文案提取与内容工作台不需要预览舞台，把纵向空间留给表单
-  el.stage.hidden = id === 'subtitle' || tool.group === '内容' || tool.group === '关于';
+  const isAi = id === 'ai-browser';
+  // 文案提取、内容工作台、关于、AI 浏览不需要预览舞台，把纵向空间留给页面本身
+  el.stage.hidden = id === 'subtitle' || tool.group === '内容' || tool.group === '关于' || isAi;
+  // AI 浏览使用整页布局（隐藏常规页头与内边距，自带顶栏）
+  if (el.work) el.work.classList.toggle('ai-mode', isAi);
+  if (el.workHead) el.workHead.hidden = isAi;
+  if (!isAi && typeof aiOnLeave === 'function') aiOnLeave();
 
   state.values = {};
   for (const f of tool.fields) state.values[f.key] = clone(f.default);
@@ -1248,6 +1264,11 @@ function bindUpdater() {
 function renderCustom(tool) {
   if (tool.id === 'about') {
     renderAbout();
+    return;
+  }
+
+  if (tool.id === 'ai-browser') {
+    renderAiBrowser();
     return;
   }
 

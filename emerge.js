@@ -46,9 +46,10 @@ const VISION_ENV_MAP = {
 };
 
 class EmergeBridge {
-  constructor({ app, getVision, log } = {}) {
+  constructor({ app, getVision, getAi, log } = {}) {
     this.app = app;
     this.getVision = getVision || (() => ({}));
+    this.getAi = getAi || (() => ({}));
     this.logger = log || (() => {});
     this.proc = null;
     this.baseUrl = null;
@@ -113,6 +114,16 @@ class EmergeBridge {
       LOG_LEVEL: 'info',
     };
     delete env.LLM_API_KEY;
+    delete env.LLM_BASE_URL;
+    delete env.LLM_MODEL;
+    delete env.LLM_PROVIDER;
+    // AI 模型：沿用 FrameGlean 设置里的 AI 接口（与 AI 拆解共用）；未配置时回退侧车 .env / 离线演示策略
+    const ai = this.getAi() || {};
+    const aiKey = String(ai.apiKey || '').replace(/[\s\u200b-\u200d\ufeff"'`]/g, '');
+    if (ai.baseUrl) env.LLM_BASE_URL = String(ai.baseUrl).trim();
+    if (ai.model) env.LLM_MODEL = String(ai.model).trim();
+    if (aiKey) env.LLM_API_KEY = aiKey;
+    if (ai.baseUrl && ai.model) env.LLM_PROVIDER = 'openai';
     const vision = this.getVision() || {};
     for (const [k, envKey] of Object.entries(VISION_ENV_MAP)) {
       if (vision[k] !== undefined && vision[k] !== null && vision[k] !== '') env[envKey] = String(vision[k]);
@@ -221,6 +232,73 @@ class EmergeBridge {
     fs.mkdirSync(path.dirname(destFile), { recursive: true });
     fs.writeFileSync(destFile, buf);
     return destFile;
+  }
+
+  /* ---------------- AI 浏览（Spaces / 任务 / 事件流） ---------------- */
+  _absUrl(u) {
+    if (typeof u !== 'string' || !u) return u;
+    return u.startsWith('/') ? this.baseUrl + u : u;
+  }
+
+  _absRun(run) {
+    if (!run) return run;
+    const o = { ...run };
+    if (o.screenshot) o.screenshot = this._absUrl(o.screenshot);
+    return o;
+  }
+
+  _absEvents(events) {
+    if (!Array.isArray(events)) return [];
+    return events.map((e) => (e && typeof e.url === 'string' && e.url.startsWith('/') ? { ...e, url: this.baseUrl + e.url } : e));
+  }
+
+  async aiStatus() {
+    const h = await this._request('/healthz', { timeoutMs: 20000 });
+    return { ...h, baseUrl: this.baseUrl };
+  }
+
+  async aiRuns() {
+    const d = await this._request('/api/runs', { timeoutMs: 15000 });
+    return { runs: (d.runs || []).map((r) => this._absRun(r)) };
+  }
+
+  async aiRun(id) {
+    const d = await this._request('/api/runs/' + encodeURIComponent(id), { timeoutMs: 15000 });
+    return { run: this._absRun(d.run), events: this._absEvents(d.events || []) };
+  }
+
+  async aiCreate(payload = {}) {
+    const d = await this._request('/api/runs', { method: 'POST', body: payload, timeoutMs: 20000 });
+    return { run: this._absRun(d.run) };
+  }
+
+  async aiCancel(id) {
+    const d = await this._request('/api/runs/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: {}, timeoutMs: 15000 });
+    return { run: this._absRun(d.run), cancelled: !!d.cancelled };
+  }
+
+  async aiResume(id, note = '') {
+    const d = await this._request('/api/runs/' + encodeURIComponent(id) + '/resume', { method: 'POST', body: { note }, timeoutMs: 20000 });
+    return { run: this._absRun(d.run) };
+  }
+
+  async aiSpaces() {
+    const d = await this._request('/api/spaces', { timeoutMs: 15000 });
+    return { spaces: d.spaces || [] };
+  }
+
+  /** AI 模型 / 视觉模型设置变化后：侧车空闲时重启（下次调用自动用新配置拉起）；有任务在跑则不动 */
+  async restartIfIdle() {
+    if (!this.proc && !this.baseUrl) return false;
+    let busy = false;
+    try {
+      const h = await this.aiStatus();
+      busy = (h.activeRuns || 0) > 0 || (h.queuedRuns || 0) > 0;
+    } catch (_) { /* 健康检查失败也允许重启 */ }
+    if (busy) return false;
+    this.stop();
+    await sleep(150);
+    return true;
   }
 
   stop() {

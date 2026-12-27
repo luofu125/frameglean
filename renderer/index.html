@@ -23,7 +23,13 @@
       <span class="pill" id="verPill">v2.1.0</span>
     </div>
     <div class="titlebar-right">
-      <span class="env" id="envInfo">检测环境中…</span>
+      <button class="tb-settings" id="settingsBtn" type="button" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M19.2 14.6a1.6 1.6 0 0 0 .32 1.76l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.76-.32 1.6 1.6 0 0 0-.97 1.47V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.76.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.6 1.6 0 0 0 .32-1.76 1.6 1.6 0 0 0-1.47-.97H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.46-1.05 1.6 1.6 0 0 0-.32-1.76l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.6 1.6 0 0 0 1.76.32h.08a1.6 1.6 0 0 0 .97-1.47V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 .97 1.47 1.6 1.6 0 0 0 1.76-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.76v.08a1.6 1.6 0 0 0 1.47.97H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.7.97z" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>设置</span>
+      </button>
     </div>
   </header>
 
@@ -45,7 +51,13 @@
       <nav class="nav" id="toolNav"></nav>
 
       <div class="sidebar-foot">
-        <span id="ffVersion">ffmpeg</span>
+        <button class="sfoot-btn" id="settingsBtnSide" type="button">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.1" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span>设置</span>
+        </button>
       </div>
     </aside>
 
@@ -203,6 +215,8 @@
 <div class="drop-veil" id="dropVeil" hidden><span>松手以载入</span></div>
 
 <script src="i18n.js"></script>
+<script src="settings.js"></script>
+<script src="ai.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

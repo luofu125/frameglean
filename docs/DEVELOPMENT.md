@@ -66,10 +66,11 @@
 
 ## 功能一览
 
-按处理对象分为 17 个视频工具 + 4 个内容运营页签：
+按处理对象分为 1 个 AI 自主浏览 + 17 个视频工具 + 4 个内容运营页签（另含「关于」）：
 
 | 分组 | 工具 |
 |---|---|
+| AI | AI 浏览（涌现浏览器侧车 · Spaces / 自主任务现场） |
 | 链接 | 链接提取 |
 | 分析 | 媒体信息 |
 | 分析 | MD5 校验 |
@@ -134,7 +135,7 @@
 
 抖音为什么不优先走 yt-dlp：它需要 cookie，页面截流那套反而更稳，所以 yt-dlp 只在抖音失败后兜底，避免先白等十几秒。
 
-`app:info` 只做 `existsSync`，**不跑子进程**——`yt-dlp --list-extractors` 要 3 秒，塞在首屏会拖慢整个界面初始化（实测会导致早期点击被 `selectTool('info')` 覆盖，左侧高亮和内容对不上）。站点数走独立的 `ytdlp:sites` 通道，渲染完再补。
+`app:info` 的 `ffmpegVersion()` 带进程内 Promise 缓存（整个进程只跑一次 `ffmpeg -version`），其余只做 `existsSync`；`yt-dlp --list-extractors` 要 3 秒，不塞在首屏（实测会导致早期点击被 `selectTool('info')` 覆盖，左侧高亮和内容对不上）。站点数走独立的 `ytdlp:sites` 通道，渲染完再补。标题栏与侧栏底部自 2026-12-27 起**不再显示 ffmpeg 路径/版本**，统一放到「设置 → 环境与路径」。
 
 升级 yt-dlp 不需要重新打包：覆盖 `resources\bin\yt-dlp.exe` 即可。
 
@@ -340,6 +341,45 @@ Key 只存主进程的 `config.json`，`ai:config` 只回传打码后的 `keyHin
 
 - **`parseFive()` 按 ①~⑤ 切段，并剥掉「一句话结论：」这类小标题**。模型输出格式不会完全稳定，切不出来时把原始回复带回前端，而不是假装成功。
 - **全自动流水线在主进程跑**，渲染层只看 `wb:auto` 事件。没文案时先 `ytdlp.resolve` 拿地址 → `asr.extractAudio` 直接从远程地址抽音轨（ffmpeg 能吃 http/HLS，不必先落盘整段视频）→ `asr.transcribe` → 再调 AI。
+
+### 统一设置（`renderer/settings.js`）
+
+入口：标题栏右上角 `#settingsBtn` 或侧栏底部 `.sidebar-foot` 的「设置」按钮，调用 `openSettings(tab)` 打开 `#setMask` 模态框；支持 `Escape` 关闭。6 个页签（`SET_TABS`）与后端存储一一对应：
+
+| 页签 id | 标题 | 覆盖的配置与 IPC | 持久化位置（`%APPDATA%\FrameGlean\config.json`） |
+|---|---|---|---|
+| `general` | 通用 | 语言 `setLanguage('zh'|'en')`、自动更新 `config:set({autoCheckUpdate})`、默认保存位置 `getDirs()` / `pickDir('video'|'sub')` / `openPath` / `setConfig({videoDir|subDir:''})`、关于页跳转 | `language`、`autoCheckUpdate`、`videoDir`、`subDir` |
+| `ai` | AI 模型 | `aiConfig()` / `aiConfig(patch)`（Key 留空不带 `apiKey` 字段即保留旧值；掩码 `keyHint` 回显；`aiChat({override})` 测试当前表单） | `ai.{baseUrl,model,apiKey,preset}` |
+| `parse` | 链接解析 | `setConfig({customEndpoint})` | `customEndpoint` |
+| `download` | 下载与预览 | `setConfig({download,preview})`（与链接提取页折叠面板共用 `normDownload` / `normPreview`） | `download.{maxThreads,startThreads,chunkKB,autoExpand}`、`preview.channel` |
+| `browser` | 内置浏览器与视觉 | `emergeVision()` 状态检测 + `setConfig({vision})`（`normVision` 规范化 12 个字段） | `vision.*`（映射为侧车 `VISION_*` 环境变量） |
+| `env` | 环境与路径 | `info()` 展示 ffmpeg/ffprobe/yt-dlp 路径、ffmpeg 版本（`app:info` 的 `version`）、appVersion、userData（均可复制）+ 更新 yt-dlp + `wbState()` / `wbPick()` / `wbOpen()` 管理工作台目录 | 工作台目录写 `workbenchDir`；其余为只读诊断 |
+
+**侧车重启时机**：`ai:config` 带 patch 保存、或 `config:set` 含 `vision` 时，主进程调 `EmergeBridge.restartIfIdle()`——先查 `/healthz` 的 `activeRuns` / `queuedRuns`，为 0 才 `stop()`（下次调用由 `ensure()` 用新 env 懒启动），有任务在跑则不动，避免打断正在执行的 AI 任务或采集。
+
+`renderer/index.html` 在 `app.js` 之前引入 `i18n.js`、`settings.js`、`ai.js`（`app.js` 最后加载并提供 `selectTool` / `TOOLS` / `AI_PRESETS` / `wbToast` / `syncDirLabel` / `setLanguage` 等全局函数，供设置与 AI 页在交互时调用）。`selectTool('ai-browser')` 时隐藏 `stage`（预览舞台）与 `workHead`（常规页头），给 `.work` 加 `ai-mode` 整页布局，`renderCustom` 分派 `renderAiBrowser()` 隐藏 `formFoot` 并把 `.ai-root` 渲染进 `#form`；切到其他工具时调用 `aiOnLeave()` 停止轮询定时器但保留 `aiUI` 现场（切回时 `renderAiBrowser` 立即恢复当前视图并重启轮询）。
+
+### AI 浏览（`renderer/ai.js` + `emerge.js` AI 桥）
+
+形态参考 ego lite 的 **Spaces（任务空间）+ 任务现场（Live view / 步骤轨迹）**，视觉沿用本仓库暗色铜色令牌。
+
+```
+renderer/ai.js (aiUI: view='spaces'|'new'|'run')
+  → window.api.emergeAi* (preload.js)
+  → main.js IPC：emerge:aiStatus / aiRuns / aiRun / aiCreate / aiCancel / aiResume / aiSpaces
+  → EmergeBridge (emerge.js)：_request() 先 ensure() 懒启动侧车，再 fetch loopback HTTP，把 /artifacts/... 相对 URL 补成 http://127.0.0.1:<port>
+  → emerge-browser/src/index.mjs serve（ELECTRON_RUN_AS_NODE=1，随机端口，仅 127.0.0.1）
+     /healthz、GET|POST /api/runs、GET /api/runs/:id、POST /api/runs/:id/cancel|resume、GET /api/spaces、GET /artifacts/*
+```
+
+要点：
+
+- **模型来源**：侧车进程启动时由 `emerge.js` 注入 `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`（取自 `config.json` 的 `ai`），`baseUrl` 与 `model` 都有时设 `LLM_PROVIDER=openai`；注入前先清掉从宿主继承的 `LLM_*` 变量。用户在「新建任务」里选 `provider: 'demo'` 则走侧车内置离线演示策略（默认演示站点搜索→详情→取数交付）；选 `'openai'` 时若 `llmConfigured` 为假，前端直接拦截提示去设置。
+- **创建参数**：`emerge:aiCreate` 传 `{ goal, url?, provider: 'openai'|'demo', max_steps: 1..60 }`（对应侧车 `POST /api/runs`）。
+- **轮询（自适应间隔，`aiPollTick`）**：Spaces 视图并行拉 `emergeAiStatus` + `emergeAiRuns` + `emergeAiSpaces`——有运行中/排队任务时 0.9s 一轮，空闲时 1.8s；任务现场视图拉 `emergeAiRun`——`running` 0.6s、`queued` 0.65s、`waiting_user` 1.3s、未加载到 run 0.5s、终态 3s（操作按钮/新建后主动触发 80–150ms 的即时刷新）。`aiPollOnce` 带 `view` / `runId` 过期响应丢弃保护；`aiSpacesSig()` / `aiRunSig()` 签名不变则不重绘动态区 DOM，避免输入框（handoff 备注）丢焦点或被清空。
+- **画面与截图**：侧车返回的截图 URL（`/artifacts/<runId>/step-XX.png`）由 `EmergeBridge._abs` 转成绝对 loopback 地址，`<img>` 直接加载（CSP `img-src` 已放行 `http://127.0.0.1:*`）；标题栏地址栏文本来自事件里的最近一次 `open_url` / 当前页 URL。
+- **可观测呈现**：目标常驻顶部；状态徽章映射 `queued/running/waiting_user/succeeded/failed/cancelled`；指标含步数、工具调用、模型调用、token、耗时、事件数、截图；步骤卡把 `step_start` / `tool_call` / `tool_result` / `error` 等事件归并为「AI 说明 + 多次工具调用」，失败调用红框并展示错误文本；顶部错误横幅显示 `run.error`；`waiting_user` 时显示 `handoff` 说明与备注输入框，调 `emerge:aiResume({id, note})` 续跑。
+- **落盘位置**：`DATA_DIR = %APPDATA%\FrameGlean\emerge-data`（FrameGlean 侧车统一数据目录），任务记录在 `runs/<runId>/{run.json,events.jsonl,messages.json,artifacts/}`；侧车日志 `%APPDATA%\FrameGlean\emerge-sidecar.log`。
 
 ### 自定义协议：别交给系统
 
@@ -564,8 +604,8 @@ E:\视频提取\            仓库根（源码 + 成品）
 ├── asr.js               文案提取：找 Python、抽音轨、跑 whisper、解析进度与字幕格式
 ├── workbench.js         内容工作台：state.json 读写、Markdown 镜像、提示词、统计
 ├── asr_worker.py        whisper 子进程（逐段打印，父进程据此算进度）
-├── preload.js           contextBridge 安全桥（含 emerge* 采集桥）
-├── emerge.js            内置浏览器采集桥：懒启动侧车（emerge-browser/src/index.mjs serve）、IPC 转发与回填\留证
+├── preload.js           contextBridge 安全桥（含 emerge* 采集桥与 emergeAi* 浏览桥）
+├── emerge.js            涌现浏览器侧车桥：懒启动侧车（emerge-browser/src/index.mjs serve）、采集转发与回填留证 + AI 任务/空间代理与 restartIfIdle
 ├── emerge-browser/      采集侧车同步副本（不进库；源在 E:\涌现\项目\涌现浏览器，_pkg/sync-emerge.js 生成）
 ├── assets/              运行时图标（窗口/任务栏）
 ├── bin/                 随包二进制（不进 asar，走 extraResource）
@@ -580,9 +620,12 @@ E:\视频提取\            仓库根（源码 + 成品）
 │   ├── make-ico.py      PNG → icon.ico
 │   └── icon.ico         打包用图标
 ├── renderer/
-│   ├── index.html       界面骨架
-│   ├── styles.css       深色主题
-│   └── app.js           工具定义与 FFmpeg 命令构建
+│   ├── index.html       界面骨架（含 #settingsBtn；引入 settings.js / ai.js）
+│   ├── styles.css       深色主题（含 .set-* 统一设置与 .ai-* AI 浏览样式）
+│   ├── app.js           工具定义、FFmpeg 命令构建与工具页分派（selectTool/renderCustom）
+│   ├── settings.js      统一设置弹窗（6 页签：通用 / AI 模型 / 链接解析 / 下载与预览 / 内置浏览器与视觉 / 环境与路径）
+│   ├── ai.js            AI 浏览界面（Spaces 总览 / 新建任务 / 任务现场 / 轮询与步骤归并）
+│   └── i18n.js          中英文切换字典、动态正则与 MutationObserver
 ├── 启动.bat
 ├── package.json
 ├── _pkg/                打包脚本（pack.js / make-zip.py）
@@ -650,4 +693,6 @@ cd _pkg && node pack.js
 - **文案提取是 CPU 推理**：`small` 模型大约 1 分钟音频耗时 5~9 秒；长视频建议先用「剪辑片段」切出需要的段落。`tiny` 更快但错字明显。
 - **文案提取不做说话人分离**：单人或混音素材都能转，但不会标 `[说话人N]`。
 - **安装包**：NSIS 安装包见 `_pkg/installer.nsi`（产出 `FrameGlean-<ver>-windows-amd64-setup.exe`，支持应用内自动更新）；快捷方式文件名自 2026-12-27 起为 `FrameGlean.lnk`（桌面/开始菜单），开始菜单文件夹与应用显示名仍为「拾帧 FrameGlean」。
-- **内置浏览器采集依赖本机环境**：需要系统 Chrome 或 Edge（侧车用 `playwright-core` 驱动，不随包浏览器）；本地视觉模型与 llama-server 路径需按本机修改 `resources/emerge-browser/.env`，否则只做 DOM 抽取。
+- **内置浏览器采集依赖本机环境**：需要系统 Chrome 或 Edge（侧车用 `playwright-core` 驱动，不随包浏览器）；本地视觉模型与 llama-server 路径需按本机修改 `resources/emerge-browser/.env` 或「设置 → 内置浏览器与视觉」，否则只做 DOM 抽取。
+- **AI 浏览默认无窗口（headless）**：遇到 `handoff` 可在界面补充说明后点继续；纯滑块拖动/扫码等必须在浏览器窗口里人工操作的验证在无头模式下无法直接代操作（登录态可由爆款库采集的持久化 Profile 流程处理）。真实模型需自行在「设置 → AI 模型」配置兼容 `tools` 的 OpenAI 兼容接口；未配置时用离线演示策略。侧车自带 Docker 部署文件，但本机未安装 Docker，镜像未在本机构建验证。
+- **AI 浏览自动化测试**：侧车仓库内 `npm run test:frameglean-ai`（设置 6 页签 + 保存目录 + 英文残留 + 离线演示全流程）与 `npm run test:frameglean-ai-err`（模型不可达 → 失败横幅与错误步骤）；加 `FG_PACKAGED=1` 默认测安装版，`FG_EXE=<路径>` 指定绿色版 exe。测试通过 `FRAMEGLEAN_USER_DATA` 隔离配置，不污染真实用户数据。
