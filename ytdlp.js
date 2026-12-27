@@ -170,6 +170,60 @@ function pickStreams(info) {
   return null;
 }
 
+/**
+ * 预览专用选流：优先「H.264 视频 + AAC 音频」的 mp4 组合（≤1080p），
+ * 交给主进程 ffmpeg -c copy 合成单路 fMP4 给 MSE 播放，音画天然同步且硬解流畅。
+ * 没有合适分离对时退回 mp4 单文件（音视频同轨）。
+ */
+function pickPreview(info) {
+  const formats = ((info && info.formats) || []).filter(isSingleFile);
+  const hasV = (f) => f.vcodec && f.vcodec !== 'none';
+  const hasA = (f) => f.acodec && f.acodec !== 'none';
+  const h = (f) => Number(f.height) || 0;
+  const mp4 = (f) => /^(mp4|m4a)$/i.test(String(f.ext || '')) || /mp4/i.test(String(f.protocol || ''));
+  const h264 = (f) => /^avc1/i.test(String(f.vcodec || ''));
+  const aac = (f) => /^mp4a/i.test(String(f.acodec || ''));
+  const tbr = (f) => Number(f.tbr) || Number(f.vbr) || 0;
+
+  // 预览优先 720p：码率约 0.7Mbps，起播更快、缓冲更稳；没有 720p 再退 1080p
+  const pickVideo = (maxH) => formats
+    .filter((f) => hasV(f) && !hasA(f) && h264(f) && mp4(f) && h(f) > 0 && h(f) <= maxH)
+    .sort((a, b) => h(b) - h(a) || tbr(b) - tbr(a));
+  let vs = pickVideo(720);
+  if (!vs.length) vs = pickVideo(1080);
+  const as = formats
+    .filter((f) => hasA(f) && !hasV(f) && aac(f) && mp4(f))
+    .sort((a, b) => (Number(b.abr) || Number(b.tbr) || 0) - (Number(a.abr) || Number(a.tbr) || 0));
+  if (vs.length && as.length) {
+    const v = vs[0], a = as[0];
+    return {
+      mode: 'merge',
+      videoUrl: v.url,
+      audioUrl: a.url,
+      codecs: `${v.vcodec},${a.acodec}`,
+      height: h(v),
+      quality: `${h(v)}p`,
+      ext: 'mp4',
+    };
+  }
+  const prog = formats
+    .filter((f) => hasV(f) && hasA(f) && mp4(f) && h(f) <= 1080)
+    .sort((a, b) => h(b) - h(a) || tbr(b) - tbr(a));
+  if (prog.length) {
+    const f = prog[0];
+    return {
+      mode: 'single',
+      videoUrl: f.url,
+      audioUrl: '',
+      codecs: '',
+      height: h(f),
+      quality: h(f) ? `${h(f)}p` : (f.format_note || ''),
+      ext: 'mp4',
+    };
+  }
+  return null;
+}
+
 /** 只透传下载真正需要的头，yt-dlp 给的 Accept-Encoding 之类会把 fetch 搞坏 */
 function pickHeaders(info, pageUrl) {
   const src = info.http_headers || {};
@@ -221,6 +275,7 @@ async function resolve(url) {
 
   const picked = pickStreams(info);
   if (!picked) return { ok: false, error: '该链接没有可直接下载的单文件流' };
+  const preview = pickPreview(info);
 
   const site = info.extractor_key || info.extractor || 'yt-dlp';
   const title = String(info.title || info.id || '视频').slice(0, 80);
@@ -232,6 +287,7 @@ async function resolve(url) {
       title,
       videoUrl: picked.videoUrl,
       audioUrl: picked.audioUrl,
+      preview,
       // HLS（m3u8）不能直接塞给 <video>，也不能用 Range 单文件下载，
       // 必须交给 ffmpeg 转封装。前端据此走另一条路。
       hls: !!picked.hls,

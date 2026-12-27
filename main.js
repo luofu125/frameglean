@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeTheme, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeTheme } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = fs.promises;
@@ -135,7 +135,7 @@ protocol.registerSchemesAsPrivileged([
   },
   {
     scheme: 'stream',
-    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true },
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: true },
   },
 ]);
 
@@ -216,9 +216,11 @@ function registerStreamProtocol() {
       const range = request.headers.get('Range');
       if (range) headers.Range = range;
 
-      // 用 Electron net.fetch（Chromium 网络栈，认 Windows 系统代理）而不是 Node 全局 fetch：
-      // 这样远程流与解析/页面加载走同一条出口，系统代理开启时也能正常播放。
-      const res = await net.fetch(target, { headers, redirect: 'follow' });
+      // 用 Node 全局 fetch（undici）而不是 Chromium net.fetch：
+      // yt-dlp 解析出的 googlevideo 直链带 ip=<出口> 锁定参数；Chromium 网络栈在 IPv4/IPv6
+      // 出口选择上常与 yt-dlp 不同（实测 net.fetch 返回 403/416，undici 直连正常）。
+      // 主进程启动时已清理宿主代理环境变量，子进程与这里保持同一出口。
+      const res = await fetch(target, { headers, redirect: 'follow' });
       if (!res.ok) console.error(`[stream] HTTP ${res.status} ${target.slice(0, 80)}`);
 
       const out = { 'Access-Control-Allow-Origin': '*' };
@@ -1667,17 +1669,65 @@ function writeConfig(c) {
   } catch (_) { return false; }
 }
 
+/* 下载 / 预览设置：统一校验并夹取范围（前端/配置文件传错值也不会越界） */
+const clampInt = (n, lo, hi, dflt) => {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return dflt;
+  return Math.max(lo, Math.min(hi, Math.round(v)));
+};
+const PREVIEW_CHANNELS = ['auto', 'merge', 'dual', 'proxy'];
+
+function normDownload(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const maxThreads = clampInt(d.maxThreads, 1, 32, 16);
+  const startThreads = Math.min(maxThreads, clampInt(d.startThreads, 1, 32, 6));
+  const chunkKB = clampInt(d.chunkKB, 0, 8192, 0);
+  const validChunk = chunkKB === 0 || chunkKB >= 64 ? chunkKB : 0;
+  return { maxThreads, startThreads, chunkKB: validChunk, autoExpand: d.autoExpand !== false };
+}
+
+function normPreview(raw) {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  return { channel: PREVIEW_CHANNELS.includes(p.channel) ? p.channel : 'auto' };
+}
+
+function downloadOpts() {
+  const d = normDownload(readConfig().download);
+  return {
+    threads: d.startThreads,
+    maxThreads: d.maxThreads,
+    chunkBytes: d.chunkKB > 0 ? d.chunkKB * 1024 : 0,
+    autoExpand: d.autoExpand,
+  };
+}
+
 ipcMain.handle('config:get', async () => {
   const c = readConfig();
-  return { customEndpoint: c.customEndpoint || '', autoCheckUpdate: c.autoCheckUpdate !== false, language: c.language === 'en' ? 'en' : 'zh' };
+  return {
+    customEndpoint: c.customEndpoint || '',
+    autoCheckUpdate: c.autoCheckUpdate !== false,
+    language: c.language === 'en' ? 'en' : 'zh',
+    download: normDownload(c.download),
+    preview: normPreview(c.preview),
+  };
 });
 
 ipcMain.handle('config:set', async (_e, patch) => {
-  const c = { ...readConfig(), ...patch };
+  const prev = readConfig();
+  const p = patch && typeof patch === 'object' ? patch : {};
+  const c = { ...prev, ...p };
+  if ('download' in p) c.download = normDownload({ ...(prev.download || {}), ...(p.download || {}) });
+  if ('preview' in p) c.preview = normPreview({ ...(prev.preview || {}), ...(p.preview || {}) });
   const ok = writeConfig(c);
   setCustomEndpoint(c.customEndpoint || '');
-  return { ok, customEndpoint: c.customEndpoint || '' };
+  return {
+    ok,
+    customEndpoint: c.customEndpoint || '',
+    download: normDownload(c.download),
+    preview: normPreview(c.preview),
+  };
 });
+
 
 /* ------------------------------------------------------------------ *
  * 应用更新（仿 FlClash：查 GitHub Releases → semver 比较 → 下载校验 → 静默安装）
@@ -1875,7 +1925,7 @@ ipcMain.handle('asr:start', async (event, payload) => {
         if (now - lastTick < 220) return;
         lastTick = now;
         send({ phase: 'download', percent: tot ? (rec / tot) * 100 : 0, label: '下载视频' });
-      });
+      }, downloadOpts());
       send({ phase: 'download', percent: 100, label: '下载视频' });
 
       // 下载后按内容 sha1 再查一次：换了一条链接、同一个视频也能命中
@@ -2174,7 +2224,7 @@ ipcMain.handle('url:download', async (event, { id, url, audioUrl, headers, out, 
       if (!r.ok) throw new Error(r.error || 'HLS 下载失败');
       size = (await fsp.stat(out)).size;
     } else if (!audioUrl) {
-      const r = await fetchToFile(url, headers, out, ac.signal, reporter(0, 100, ''));
+      const r = await fetchToFile(url, headers, out, ac.signal, reporter(0, 100, ''), downloadOpts());
       size = r.size;
     } else {
       await fsp.mkdir(tmpDir, { recursive: true });
@@ -2182,11 +2232,12 @@ ipcMain.handle('url:download', async (event, { id, url, audioUrl, headers, out, 
       const aPath = path.join(tmpDir, 'audio.m4s');
 
       send('task:progress', { percent: 0, phase: '下载视频流' });
-      const rv = await fetchToFile(url, headers, vPath, ac.signal, reporter(0, span.v, '下载视频流'));
+      const dlOpts = downloadOpts();
+      const rv = await fetchToFile(url, headers, vPath, ac.signal, reporter(0, span.v, '下载视频流'), dlOpts);
 
       resetPhase();
       send('task:progress', { percent: span.v, phase: '下载音频流' });
-      await fetchToFile(audioUrl, headers, aPath, ac.signal, reporter(span.v, span.a, '下载音频流'));
+      await fetchToFile(audioUrl, headers, aPath, ac.signal, reporter(span.v, span.a, '下载音频流'), dlOpts);
 
       if (ac.signal.aborted) throw new Error('已取消');
 

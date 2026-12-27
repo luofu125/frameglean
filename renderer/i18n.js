@@ -375,11 +375,36 @@
   "用旧方式刷新": "Refresh the old way",
   "识别结果": "Extracted fields",
   "缩小查看": "Zoom out",
-  "请用手机 App 扫描二维码登录（仅首次）；登录后会自动继续，也可以手动确认": "Scan the QR code with the mobile app (first time only). Capture continues automatically after login."
+  "请用手机 App 扫描二维码登录（仅首次）；登录后会自动继续，也可以手动确认": "Scan the QR code with the mobile app (first time only). Capture continues automatically after login.",
+  "下载与预览设置": "Download & Preview Settings",
+  "最大下载线程数": "Max download threads",
+  "起始线程数": "Initial threads",
+  "分片大小": "Chunk size",
+  "预览通道": "Preview channel",
+  "自动（按线程数反推）": "Auto (derived from threads)",
+  "自动（本地合流优先）": "Auto (local merge first)",
+  "本地合流（单流合一）": "Local merge (single stream)",
+  "双流从属同步（音频跟随视频）": "Dual-stream sync (audio follows video)",
+  "直连代理（仅单文件/HLS）": "Direct proxy (single file/HLS)",
+  "慢速自动扩容（封顶最大线程数）": "Auto-expand on slow links (capped by max threads)",
+  "线程数直接作为下载并发连接数（1–32），慢速自动扩容也封顶在该值；预览通道：自动 = 本地合流 → 双流从属同步 → 直连代理。": "Threads are used directly as concurrent download connections (1–32); slow-link auto-expand is capped by the same value. Preview channel: Auto = local merge → dual-stream sync → direct proxy.",
+  "双流从属同步": "Dual-stream sync",
+  "音频跟随视频": "Audio follows video",
+  "单流合一 · 音画同步": "Single stream · A/V sync",
+  "直连代理 · 单文件": "Direct proxy · single file",
+  "本地转封装 · 单流": "Local remux · single stream",
+  "本地合流": "Local merge",
+  "双流同步": "Dual-stream sync",
+  "直连代理": "Direct proxy",
+  "自动": "Auto"
 };
 
   /* 带变量的动态文案：整句匹配（^...$），避免误伤用户数据 */
   const PATTERNS = [
+    [/^本地合流 · 缓冲中$/, "Local merge · Buffering"],
+    [/^本地合流 · 已暂停 · 已缓冲 ([\d.]+)s$/, "Local merge · Paused · $1s buffered"],
+    [/^本地合流 · 缓冲不足 · 已缓冲 ([\d.]+)s$/, "Local merge · Buffering · $1s buffered"],
+    [/^本地合流 · 流畅 · 已缓冲 ([\d.]+)s$/, "Local merge · Smooth · $1s buffered"],
     [/^共 (\d+) 条 · 已拆解 (\d+) 条$/, "Total $1 · Decomposed $2"],
     [/^赞 (-?\d+) · 评 (\d+) · 藏 (\d+)$/, "Likes $1 · Comments $2 · Saves $3"],
     [/^赞 (-?\d+)$/, "Likes $1"],

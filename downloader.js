@@ -61,8 +61,12 @@ async function fetchToFileSingle(url, headers, outPath, signal, onBytes) {
  */
 async function fetchToFile(url, headers, outPath, signal, onBytes, opts = {}) {
   const H = Object.assign({}, headers || {});
-  const startThreads = opts.threads || 6;
-  const maxThreads = opts.maxThreads || 24;
+  const clampInt = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(n) || 0)));
+  // 线程上限 1~32（用户可调；自动扩容也封顶在这个值）
+  const maxThreads = clampInt(opts.maxThreads || 16, 1, 32);
+  const startThreads = Math.min(maxThreads, clampInt(opts.threads || 6, 1, 32));
+  const autoExpand = opts.autoExpand !== false;
+  const manualChunk = clampInt(opts.chunkBytes || 0, 0, 8 * 1024 * 1024);
 
   // 1. 探测大小 + Range 支持
   let size = 0;
@@ -82,7 +86,7 @@ async function fetchToFile(url, headers, outPath, signal, onBytes, opts = {}) {
   } catch (_) { /* 探测失败就单连接 */ }
 
   if (!ranged || !size || size < 3 * 1024 * 1024) {
-    console.log(`[dl] 单连接 host=${safeHost(url)} ranged=${ranged} size=${size}`);
+    console.log(`[dl] 单连接 host=${safeHost(url)} ranged=${ranged} size=${size} 线程上限=${maxThreads}`);
     return fetchToFileSingle(url, headers, outPath, signal, onBytes);
   }
 
@@ -91,12 +95,12 @@ async function fetchToFile(url, headers, outPath, signal, onBytes, opts = {}) {
   const fh = await fsp.open(outPath, 'r+');
   await fh.truncate(size);
 
-  // 3. 切块：块大小按"扩容到最大线程时每线程仍有 4 块可抢"反推，
+  // 3. 切块：手动分片 >=64KB 时按用户值；否则按"扩容到最大线程时每线程仍有 4 块可抢"反推，
   //    否则扩容后新 worker 抢不到块，白开连接。
-  const CHUNK = Math.max(
-    256 * 1024,
-    Math.min(4 * 1024 * 1024, Math.ceil(size / (maxThreads * 4))),
-  );
+  const CHUNK = manualChunk >= 64 * 1024
+    ? manualChunk
+    : Math.max(256 * 1024, Math.min(4 * 1024 * 1024, Math.ceil(size / (maxThreads * 4))));
+  console.log(`[dl] 开始 host=${safeHost(url)} size=${(size / 1048576).toFixed(1)}MB 起始=${startThreads} 上限=${maxThreads} 分片=${Math.round(CHUNK / 1024)}KB 自动扩容=${autoExpand}`);
   const chunks = [];
   for (let p = 0; p < size; p += CHUNK) {
     chunks.push({ start: p, end: Math.min(size - 1, p + CHUNK - 1) });
@@ -183,7 +187,7 @@ async function fetchToFile(url, headers, outPath, signal, onBytes, opts = {}) {
       // 快节点实测能到 40 MB/s；阈值 1.5 MB/s（原来 6 MB/s 太保守，大量 1~6 MB/s 的节点永远不扩容）
       const SLOW = 1.5 * 1024 * 1024;
       const watcher = setInterval(() => {
-        if (closed || failed || cursor >= chunks.length) return;
+        if (!autoExpand || closed || failed || cursor >= chunks.length) return;
         const elapsed = (Date.now() - startedAt) / 1000;
         const avg = (done - bootBytes) / Math.max(0.5, elapsed);
         if (avg < SLOW && workers < maxThreads) {

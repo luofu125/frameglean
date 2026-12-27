@@ -138,20 +138,35 @@
 
 升级 yt-dlp 不需要重新打包：覆盖 `resources\bin\yt-dlp.exe` 即可。
 
-#### 预览播放（stream:// 代理）
+#### 预览播放（三条通道 + stream:// 代理）
 
-解析出来的直链**不能直接塞给 `<video>`**——抖音 CDN 校验 `Referer`，而 HTML5 播放器无法自定义请求头。所以主进程注册了 `stream://` 协议代取：
+解析出来的直链**不能直接塞给 `<video>`**——抖音/YouTube CDN 校验 `Referer`/`UA`，而 HTML5 播放器无法自定义请求头。主进程注册了 `stream://` 协议代取：
 
 ```
 stream://media?u=<encodeURIComponent(直链)>&r=<Referer>&ua=<User-Agent>
 ```
 
-- 主进程带上 `Referer`/`UA` 去取（`net.fetch`，Chromium 网络栈，跟随系统代理），把 `Range` 原样透传，所以能拖进度条
-- 应用启动时清掉宿主注入的 `HTTP(S)_PROXY` 等环境变量：`yt-dlp` 子进程与 `stream://` 代理必须走同一出口。否则 yt-dlp 经 env 代理解析出的 googlevideo 直链带有 `ip=` 锁定参数，主进程直连会被 416/403 拒绝，远程预览卡在 0:00（2026-12-27 修复，见 CHANGELOG）
-- 抖音的音视频是两条流，预览时 `<video>` 播画面、`<audio>` 播声音，靠时间戳对齐（偏差 >300ms 才拉回，避免抖动）
+- 主进程（Node `fetch`/undici）带上 `Referer`/`UA` 去取，把 `Range` 原样透传，所以能拖进度条；响应带 `Access-Control-Allow-Origin: *`，CSP `connect-src` 放行 `stream:`，渲染层也能 `fetch(stream://)` 读流
+- 应用启动时清掉宿主注入的 `HTTP(S)_PROXY` 等环境变量：`yt-dlp` 子进程与 `stream://` 代理必须走同一出口。否则 yt-dlp 经 env 代理解析出的 googlevideo 直链带 `ip=` 锁定参数，直连会被 416/403 拒绝（2026-12-27 修复）。不要改用 `net.fetch`——Chromium 网络栈的 IPv4/IPv6 出口选择与 yt-dlp 常不一致，同样 403
 - 媒体 `error` 会显示到状态栏/标签，不再无声卡住
 
-这样在桌面端也能「点开就能看」，而且不用先落盘。
+**预览通道**（`playResolved` 调度，设置里可选自动/强制）：
+
+1. **A 本地合流（默认优先）**：yt-dlp 额外返回 `preview`（720p H.264 + AAC 两条 fMP4 流，`avc1.*` + `mp4a.*`）；渲染层建一个 `MediaSource` + 视频/音频两个 `SourceBuffer`，同挂一个 `<video>`（单时钟，天然音画同步，不启 ffmpeg）。读流经 `stream://`，按 MP4 box 切分（`ftyp+moov` 初始化段 / 每个 `moof+mdat` 媒体段），缓冲领先 >45s 暂停预读；未缓冲区间拖动自动切到通道 C 从目标时间继续
+2. **C 双流从属同步（兜底 / 可选）**：video 为主、audio 为从；video `waiting/stalled` 立即暂停音频；rAF 漂移控制（>750ms 直接定位、>60ms 用 ±8% 播放速率平滑追帧）；两侧缓冲就绪才开播。抖音等没有 `preview` 的分离流走这条；有 `preview` 时也用 720p 预览流
+3. **B 直连代理（单文件 / HLS）**：单文件直链直接 `stream://`；HLS/m3u8 先 `ffmpeg` 转封装成本地 mp4（`media:remux`）再播
+
+**下载与预览设置**（`config.json`，`config:get` / `config:set` 统一校验夹取）：
+
+```json
+{
+  "download": { "maxThreads": 16, "startThreads": 6, "chunkKB": 0, "autoExpand": true },
+  "preview": { "channel": "auto" }
+}
+```
+
+- `maxThreads` 1–32（`downloader.fetchToFile` 的并发上限，慢速自动扩容也封顶在此）；`startThreads` 1–max；`chunkKB` 0=自动（按上限反推 4 块/线程），256–8192 手动分片；`autoExpand=false` 关闭慢速扩容
+- `preview.channel`：`auto | merge | dual | proxy`（自动 / 本地合流 / 双流同步 / 直连代理）
 
 #### 关于抖音（重要）
 

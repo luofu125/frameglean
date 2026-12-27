@@ -746,6 +746,10 @@ const state = {
   urlBusy: false,
   urlOut: null,
   sub: null,
+  av: {
+    download: { maxThreads: 16, startThreads: 6, chunkKB: 0, autoExpand: true },
+    preview: { channel: 'auto' },
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -824,6 +828,8 @@ async function init() {
   try {
     const cfg = await window.api.getConfig();
     if (window.i18n) window.i18n.setLang(cfg && cfg.language === 'en' ? 'en' : 'zh');
+    if (cfg && cfg.download) state.av.download = { ...state.av.download, ...cfg.download };
+    if (cfg && cfg.preview) state.av.preview = { ...state.av.preview, ...cfg.preview };
   } catch (_) { /* 读不到就默认中文 */ }
   const ver = (info.version || '').replace(/\s+/g, ' ').replace(/^ffmpeg\s+version\s+/i, '');
   el.ffVersion.textContent = 'ffmpeg ' + ver.slice(0, 44);
@@ -1362,6 +1368,30 @@ function renderUrlTool() {
         <button class="ghost" id="svcSave" type="button">保存</button>
       </div>
     </details>
+    <details class="svcbox" id="avBox">
+      <summary>下载与预览设置<span class="svcflag" id="avFlag"></span></summary>
+      <div class="svcbody">
+        <div class="avgrid">
+          <label class="avitem"><span>最大下载线程数</span><input id="avMax" type="number" min="1" max="32" step="1"></label>
+          <label class="avitem"><span>起始线程数</span><input id="avStart" type="number" min="1" max="32" step="1"></label>
+          <label class="avitem"><span>分片大小</span><select id="avChunk">
+            <option value="0">自动（按线程数反推）</option>
+            <option value="256">256 KB</option><option value="512">512 KB</option>
+            <option value="1024">1 MB</option><option value="2048">2 MB</option>
+            <option value="4096">4 MB</option><option value="8192">8 MB</option>
+          </select></label>
+          <label class="avitem"><span>预览通道</span><select id="avChannel">
+            <option value="auto">自动（本地合流优先）</option>
+            <option value="merge">本地合流（单流合一）</option>
+            <option value="dual">双流从属同步（音频跟随视频）</option>
+            <option value="proxy">直连代理（仅单文件/HLS）</option>
+          </select></label>
+          <label class="avitem avcheck"><input id="avAutoExpand" type="checkbox"><span>慢速自动扩容（封顶最大线程数）</span></label>
+        </div>
+        <div class="svchint" id="avHint">线程数直接作为下载并发连接数（1–32），慢速自动扩容也封顶在该值；预览通道：自动 = 本地合流 → 双流从属同步 → 直连代理。</div>
+        <button class="ghost" id="avSave" type="button">保存</button>
+      </div>
+    </details>
     <div id="urlResult"></div>`;
 
   const input = $('urlInput');
@@ -1388,14 +1418,57 @@ function renderUrlTool() {
     }
   };
 
-  // 解析服务配置
+  // 解析服务 / 下载与预览配置
+  const CHANNEL_TEXT = { auto: '自动', merge: '本地合流', dual: '双流同步', proxy: '直连代理' };
+  const fillAvForm = (cfg) => {
+    const dl = Object.assign({}, state.av.download, (cfg && cfg.download) || {});
+    const pv = Object.assign({}, state.av.preview, (cfg && cfg.preview) || {});
+    state.av = { download: dl, preview: pv };
+    if ($('avMax')) $('avMax').value = dl.maxThreads;
+    if ($('avStart')) $('avStart').value = dl.startThreads;
+    if ($('avChunk')) $('avChunk').value = String(dl.chunkKB || 0);
+    if ($('avAutoExpand')) $('avAutoExpand').checked = dl.autoExpand !== false;
+    if ($('avChannel')) $('avChannel').value = pv.channel || 'auto';
+    const flag = $('avFlag');
+    if (flag) flag.textContent = ` · ${dl.maxThreads} 线程 · ${CHANNEL_TEXT[pv.channel] || '自动'}`;
+  };
+  fillAvForm(null);
+
   window.api.getConfig().then((c) => {
     const ep = $('svcEndpoint');
     if (ep) ep.value = c.customEndpoint || '';
     const flag = $('svcFlag');
     if (flag) flag.textContent = c.customEndpoint ? ' · 已启用' : '';
     if (c.customEndpoint) $('svcBox').open = false;
+    fillAvForm(c);
   });
+
+  $('avSave').onclick = async () => {
+    const clamp = (v, lo, hi, dflt) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return dflt;
+      return Math.max(lo, Math.min(hi, Math.round(n)));
+    };
+    const maxThreads = clamp($('avMax').value, 1, 32, 16);
+    const startThreads = Math.min(maxThreads, clamp($('avStart').value, 1, 32, 6));
+    const chunkKB = Number($('avChunk').value) || 0;
+    const autoExpand = $('avAutoExpand').checked;
+    const channel = $('avChannel').value;
+    const r = await window.api.setConfig({
+      download: { maxThreads, startThreads, chunkKB, autoExpand },
+      preview: { channel },
+    });
+    if (r && r.ok) {
+      state.av = {
+        download: r.download || { maxThreads, startThreads, chunkKB, autoExpand },
+        preview: r.preview || { channel },
+      };
+      fillAvForm(state.av);
+      setUrlStatus(`下载与预览设置已保存：线程 1–${state.av.download.maxThreads}，通道 ${CHANNEL_TEXT[state.av.preview.channel] || '自动'}`);
+    } else {
+      setUrlStatus('保存失败：' + ((r && r.error) || '未知错误'), true);
+    }
+  };
 
   $('svcSave').onclick = async () => {
     const v = $('svcEndpoint').value.trim();
@@ -1405,10 +1478,10 @@ function renderUrlTool() {
   };
 
   // 面板在页面底部：展开后把整块滚进视口，否则输入框/保存按钮会被裁在可视区外
-  const svcBox = $('svcBox');
-  if (svcBox) {
-    svcBox.addEventListener('toggle', () => {
-      if (svcBox.open) svcBox.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  for (const id of ['svcBox', 'avBox']) {
+    const box = $(id);
+    if (box) box.addEventListener('toggle', () => {
+      if (box.open) box.scrollIntoView({ block: 'end', behavior: 'smooth' });
     });
   }
 
@@ -1598,6 +1671,12 @@ function paintUrlResult() {
  * 远程预览：解析出来的直链直接在舞台播放
  * 抖音是 DASH 分离流——video 只有画面、audio 只有声音，需要同步驱动。
  * ------------------------------------------------------------------ */
+let dualPlay = null;
+let mergePlay = null;
+let remotePreviewSeq = 0;
+
+const PREVIEW_KINDS = { browser: '页面截流', bilibili: 'B 站', douyin: '抖音', direct: '直链', custom: '解析服务', ytdlp: 'yt-dlp' };
+
 function streamSrc(u, headers) {
   const p = new URLSearchParams();
   p.set('u', u);
@@ -1606,27 +1685,19 @@ function streamSrc(u, headers) {
   return 'stream://media?' + p.toString();
 }
 
-let dualBound = false;
+function markPreviewError(msg) {
+  const why = String(msg || '视频流无法加载').slice(0, 80);
+  setUrlStatus('预览加载失败：' + why + '（可直接点「下载视频」）', true);
+  if (el.metaBar) {
+    el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+      + `<span class="chip">加载失败：${escapeHtml(why)}</span>`
+      + '<span class="chip">可直接点「下载视频」</span>';
+  }
+}
 
-function bindDualAudio() {
-  if (dualBound) return;
-  dualBound = true;
-  const v = el.player;
-  const a = el.playerAudio;
-
-  // 两条流各自解码，靠时间戳对齐；偏差超过 300ms 才拉回，避免抖动
-  const follow = () => {
-    if (!a.src) return;
-    if (Math.abs(a.currentTime - v.currentTime) > 0.3) a.currentTime = v.currentTime;
-  };
-
-  v.addEventListener('play', () => { follow(); a.play().catch(() => {}); });
-  v.addEventListener('pause', () => a.pause());
-  v.addEventListener('seeking', follow);
-  v.addEventListener('seeked', follow);
-  v.addEventListener('timeupdate', follow);
-  v.addEventListener('ratechange', () => { a.playbackRate = v.playbackRate; });
-  v.addEventListener('volumechange', () => { a.volume = v.volume; a.muted = v.muted; });
+function scrollPreviewIntoView() {
+  const box = $('urlResult');
+  if (box) { try { box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {} }
 }
 
 function clearRemoteAudio() {
@@ -1637,85 +1708,546 @@ function clearRemoteAudio() {
   } catch (_) {}
 }
 
+function stopDualPreview() {
+  const st = dualPlay;
+  dualPlay = null;
+  if (!st) return;
+  if (st.raf) cancelAnimationFrame(st.raf);
+  if (st.tryTimer) clearInterval(st.tryTimer);
+  if (st.graceTimer) clearTimeout(st.graceTimer);
+  for (const [t, ev, fn] of st.handlers || []) {
+    try { t.removeEventListener(ev, fn); } catch (_) {}
+  }
+  try { el.playerAudio.pause(); } catch (_) {}
+  try { el.player.playbackRate = 1; el.playerAudio.playbackRate = 1; } catch (_) {}
+}
+
+function stopMergedPreview() {
+  const st = mergePlay;
+  mergePlay = null;
+  if (!st) return;
+  st.stop = true;
+  if (st.raf) cancelAnimationFrame(st.raf);
+  if (st.timer) clearInterval(st.timer);
+  if (st.startTimer) clearTimeout(st.startTimer);
+  if (st.restartTimer) clearTimeout(st.restartTimer);
+  if (st.ctrl) { try { st.ctrl.abort(); } catch (_) {} }
+  if (st.reader) { try { st.reader.cancel().catch(() => {}); } catch (_) {} }
+  for (const [t, ev, fn] of st.handlers || []) {
+    try { t.removeEventListener(ev, fn); } catch (_) {}
+  }
+  if (st.sb) { try { st.sb.abort(); } catch (_) {} }
+  if (st.ms && st.ms.readyState === 'open') { try { st.ms.endOfStream(); } catch (_) {} }
+  if (st.objUrl) { try { URL.revokeObjectURL(st.objUrl); } catch (_) {} }
+  try { el.player.pause(); } catch (_) {}
+}
+
+function stopRemotePreview() {
+  remotePreviewSeq++;
+  stopMergedPreview();
+  stopDualPreview();
+  clearRemoteAudio();
+  try { el.player.onerror = null; el.playerAudio.onerror = null; } catch (_) {}
+}
+
+function bufferedAheadOf(sb, t) {
+  try {
+    const b = sb.buffered;
+    if (!b.length) return 0;
+    for (let i = 0; i < b.length; i++) {
+      if (t >= b.start(i) - 0.25 && t <= b.end(i) + 0.25) return Math.max(0, b.end(i) - t);
+    }
+    return Math.max(0, b.end(b.length - 1) - t);
+  } catch (_) { return 0; }
+}
+
+function isBufferedAt(sb, t) {
+  try {
+    const b = sb.buffered;
+    for (let i = 0; i < b.length; i++) {
+      if (t >= b.start(i) && t <= b.end(i) - 0.15) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/**
+ * 预览调度：
+ *   本地合流（通道 A，默认，MSE 单流合一）→ 双流从属同步（通道 C，兜底）→ 直连代理（单文件/HLS）。
+ *   用户可在「下载与预览设置」里强制指定某条通道。
+ */
 async function playResolved(d) {
   if (!d || !d.videoUrl) return;
-  bindDualAudio();
-
-  const kindText = { browser: '页面截流', bilibili: 'B 站', douyin: '抖音', direct: '直链', custom: '解析服务', ytdlp: 'yt-dlp' }[d.kind] || '远程';
-  const markPreviewError = (msg) => {
-    const why = String(msg || '视频流无法加载').slice(0, 80);
-    setUrlStatus('预览加载失败：' + why + '（可直接点「下载视频」）', true);
-    if (el.metaBar) {
-      el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
-        + `<span class="chip">加载失败：${escapeHtml(why)}</span>`
-        + '<span class="chip">可直接点「下载视频」</span>';
-    }
-  };
-
+  stopRemotePreview();
+  const kindText = PREVIEW_KINDS[d.kind] || '远程';
   el.stageEmpty.hidden = true;
   el.stageMedia.hidden = false;
   el.metaBar.hidden = false;
-  // 远程流失败时不要一直停在 0:00：把媒体错误直接显示到状态栏/标签里
-  el.player.onerror = () => {
-    const e = el.player.error;
-    markPreviewError(e ? (e.message || ('媒体错误 ' + e.code)) : '视频流无法加载');
-  };
-  el.playerAudio.onerror = () => {
-    if (!el.player.error) setUrlStatus('音频轨加载失败，预览可能无声；可直接点「下载视频」', true);
-  };
 
-  // HLS：<video> 不认 m3u8，先用 ffmpeg 转成本地 mp4 再播
-  if (d.hls) {
-    el.player.removeAttribute('src');
-    el.player.load();
-    clearRemoteAudio();
-    el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
-      + '<span class="chip">HLS 流 · 正在转封装，首次约 10~60 秒</span>'
-      + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
-    setUrlStatus('HLS 流，正在转封装…');
+  const cfg = (state.av && state.av.preview && state.av.preview.channel) || 'auto';
+  const pv = d.preview || null;
 
-    const r = await window.api.remux({ url: d.videoUrl, headers: d.headers, duration: d.duration });
-    if (!r.ok) {
-      setUrlStatus('预览失败：' + (r.error || '转封装失败'), true);
-      el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
-        + '<span class="chip">HLS 转封装失败，可直接点「下载视频」</span>';
+  if (d.hls) { return playHlsResolved(d, kindText); }
+
+  if (cfg !== 'dual' && cfg !== 'proxy' && pv && pv.mode === 'merge' && pv.videoUrl && pv.audioUrl && d.audioUrl) {
+    try {
+      await playMergedResolved(d, pv, kindText);
       return;
+    } catch (e) {
+      if (dualPlay) return; // 播放途中出错已由 fail() 切到双流同步
+      const why = String((e && e.message) || e || '未知错误');
+      setUrlStatus('本地合流不可用（' + why + '），已回退双流同步', true);
     }
-    el.player.src = 'media://local/?p=' + encodeURIComponent(r.path);
-    el.player.load();
-    setUrlStatus(r.cached ? 'HLS 已转好，直接播放' : '转封装完成');
-    el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
-      + '<span class="chip">HLS 已转封装</span>'
-      + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
-    el.player.play().catch(() => { /* 需要用户点一下 */ });
-    return;
   }
-
-  el.player.src = streamSrc(d.videoUrl, d.headers);
-  el.player.load();
-
 
   if (d.audioUrl) {
-    el.playerAudio.src = streamSrc(d.audioUrl, d.headers);
-    el.playerAudio.load();
-  } else {
-    clearRemoteAudio();
+    playDualResolved(d, kindText, '');
+    return;
   }
+  playProxyResolved(d, kindText);
+}
 
-  el.metaBar.innerHTML =
-    '<span class="chip chip-live">远程预览</span>'
-    + `<span class="chip">${d.audioUrl ? '音视频分离 · 已同步' : '单文件直连'}</span>`
+/* ---------------- 通道 A：本地合流（双轨 MSE → 单个 <video>，天然音画同步） ---------------- */
+/**
+ * 不启 ffmpeg：把 yt-dlp 给出的 fMP4 视频流/音频流经 stream:// 代理直接喂给同一个 MediaSource
+ * 的两个 SourceBuffer（一个视频轨、一个音频轨），由浏览器统一时钟同步 —— 只有一个 <video>，
+ * 不存在两条流各播各的漂移。拖动到未缓冲区间时自动切到通道 C（双流从属同步，原生 Range 定位）。
+ */
+async function playMergedResolved(d, pv, kindText) {
+  const v = el.player;
+  const codecs = String(pv.codecs || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const vcodec = codecs[0] || '';
+  const acodec = codecs[1] || '';
+  const vmime = `video/mp4; codecs="${vcodec}"`;
+  const amime = acodec ? `audio/mp4; codecs="${acodec}"` : '';
+  if (typeof window.MediaSource !== 'function'
+    || !MediaSource.isTypeSupported(vmime)
+    || (amime && !MediaSource.isTypeSupported(amime))) {
+    throw new Error('浏览器不支持合流编码 ' + (pv.codecs || '未知'));
+  }
+  const duration = Number(d.duration) || 0;
+  const seq = ++remotePreviewSeq;
+  stopMergedPreview();
+  clearRemoteAudio();
+
+  const st = {
+    seq, stop: false, failed: false, started: false, handlers: [],
+    d, pv, kindText, duration,
+    ms: null, objUrl: '', vTrack: null, aTrack: null,
+    vMime: vmime, aMime: amime,
+    timer: 0, startTimer: 0, everStarted: false,
+  };
+  mergePlay = st;
+
+  el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+    + '<span class="chip" data-chip="flow">本地合流 · 缓冲中</span>'
+    + '<span class="chip">单流合一 · 音画同步</span>'
     + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
 
-  el.player.play().catch(() => { /* 需要用户点一下播放 */ });
-
-  // 视频元数据到位后容器尺寸才定，这时再滚一次才准
-  const scrollToCard = () => {
-    const box = $('urlResult');
-    if (box) { try { box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {} }
+  const fail = (why) => {
+    if (st.stop || st.failed || seq !== remotePreviewSeq || st !== mergePlay) return;
+    st.failed = true;
+    stopMergedPreview();
+    if (seq !== remotePreviewSeq) return;
+    setUrlStatus('本地合流失败（' + String(why || '未知') + '），已切换双流同步', true);
+    if (d.audioUrl) playDualResolved(d, kindText, '合流失败已回退');
+    else playProxyResolved(d, kindText);
   };
-  el.player.addEventListener('loadedmetadata', scrollToCard, { once: true });
-  setTimeout(scrollToCard, 700);
+
+  const updateChip = () => {
+    if (st !== mergePlay) return;
+    const c = el.metaBar && el.metaBar.querySelector('[data-chip="flow"]');
+    if (!c) return;
+    if (!st.started) { c.textContent = '本地合流 · 缓冲中'; return; }
+    const ah = (sb) => {
+      try {
+        const b = sb.buffered;
+        if (!b.length) return 0;
+        return Math.max(0, b.end(b.length - 1) - v.currentTime);
+      } catch (_) { return 0; }
+    };
+    let ahead = st.vTrack ? ah(st.vTrack.sb) : 0;
+    if (st.aTrack) ahead = Math.min(ahead, ah(st.aTrack.sb));
+    const state = v.paused ? '已暂停' : (ahead < 1.5 ? '缓冲不足' : '流畅');
+    c.textContent = `本地合流 · ${state} · 已缓冲 ${ahead.toFixed(2)}s`;
+  };
+
+  const ms = new MediaSource();
+  st.ms = ms;
+  st.objUrl = URL.createObjectURL(ms);
+  v.onerror = () => {
+    if (st === mergePlay && !st.stop) {
+      const e = v.error;
+      if (st.everStarted) fail('播放错误 ' + (e ? e.code : ''));
+      else markPreviewError(e ? (e.message || ('媒体错误 ' + e.code)) : '视频流无法加载');
+    }
+  };
+  v.src = st.objUrl;
+
+  const opened = new Promise((resolve, reject) => {
+    const to = setTimeout(() => reject(new Error('MediaSource 初始化超时')), 8000);
+    ms.addEventListener('sourceopen', () => { clearTimeout(to); resolve(); }, { once: true });
+  });
+
+  const checkStarted = () => {
+    if (st.started || st.stop || st.failed || st !== mergePlay) return;
+    const ready = (t) => t && t.sb && t.sb.buffered.length > 0 && t.sb.buffered.end(t.sb.buffered.length - 1) > 0.15;
+    if (!ready(st.vTrack) || (st.aTrack && !ready(st.aTrack))) return;
+    st.started = true;
+    st.everStarted = true;
+    if (st.startTimer) { clearTimeout(st.startTimer); st.startTimer = 0; }
+    try { v.currentTime = 0; } catch (_) {}
+    v.play().catch(() => {});
+    updateChip();
+  };
+
+  const makeTrack = (url, mime, sb) => {
+    const track = {
+      sb, queue: [], pushing: false, ended: false, reader: null,
+      buf: new Uint8Array(0), initParts: [], initEmitted: false, pendingMoof: null, failed: false,
+    };
+    const pump = () => {
+      if (track.failed || st.stop || st.failed || st !== mergePlay) return;
+      if (track.pushing || !track.queue.length || sb.updating) return;
+      const seg = track.queue.shift();
+      track.pushing = true;
+      try {
+        sb.appendBuffer(seg);
+      } catch (e) {
+        track.pushing = false;
+        if (e && e.name === 'QuotaExceededError') {
+          track.queue.unshift(seg);
+          setTimeout(pump, 400);
+        } else {
+          track.failed = true;
+          fail('MSE 缓冲失败：' + ((e && e.message) || e));
+        }
+      }
+    };
+    track.pump = pump;
+
+    const emit = (type, box) => {
+      if (type === 'ftyp' || type === 'moov') {
+        track.initParts.push(box.slice());
+        if (type === 'moov' && !track.initEmitted) {
+          track.initEmitted = true;
+          let len = 0;
+          for (const p of track.initParts) len += p.length;
+          const init = new Uint8Array(len);
+          let off = 0;
+          for (const p of track.initParts) { init.set(p, off); off += p.length; }
+          track.queue.push(init);
+          pump();
+        }
+        return;
+      }
+      if (type === 'moof') { track.pendingMoof = box.slice(); return; }
+      if (type === 'mdat') {
+        if (!track.pendingMoof) return;
+        const seg = new Uint8Array(track.pendingMoof.length + box.length);
+        seg.set(track.pendingMoof, 0);
+        seg.set(box, track.pendingMoof.length);
+        track.pendingMoof = null;
+        track.queue.push(seg);
+        pump();
+      }
+    };
+
+    track.feed = (chunk) => {
+      // 拼接残留字节 + 新数据，按 MP4 box 切分（完整 moov 初始化段 + 每对 moof+mdat 媒体段）
+      let merged;
+      if (track.buf.length) {
+        merged = new Uint8Array(track.buf.length + chunk.length);
+        merged.set(track.buf, 0);
+        merged.set(chunk, track.buf.length);
+      } else {
+        merged = chunk;
+      }
+      let pos = 0;
+      const len = merged.length;
+      const dv = new DataView(merged.buffer, merged.byteOffset, merged.byteLength);
+      while (len - pos >= 8) {
+        let size = dv.getUint32(pos);
+        const type = String.fromCharCode(merged[pos + 4], merged[pos + 5], merged[pos + 6], merged[pos + 7]);
+        let header = 8;
+        if (size === 1) {
+          if (len - pos < 16) break;
+          const hi = dv.getUint32(pos + 8);
+          const lo = dv.getUint32(pos + 12);
+          size = hi * 4294967296 + lo;
+          header = 16;
+        } else if (size === 0) {
+          size = len - pos; // 到流结束；正常 fMP4 不会出现
+        }
+        if (size < header) { fail('合流流格式异常（box 解析失败）'); return; }
+        if (len - pos < size) break;
+        emit(type, merged.subarray(pos, pos + size));
+        pos += size;
+      }
+      track.buf = pos < len ? merged.slice(pos) : new Uint8Array(0);
+    };
+
+    sb.addEventListener('updateend', () => {
+      track.pushing = false;
+      if (st.stop || st.failed || st !== mergePlay) return;
+      pump();
+      checkStarted();
+      updateChip();
+      if (track.ended && !track.queue.length && !track.pushing && st.vTrack && st.vTrack.ended && (!st.aTrack || st.aTrack.ended)) {
+        try { if (ms.readyState === 'open') ms.endOfStream(); } catch (_) {}
+      }
+    });
+    sb.addEventListener('error', () => { track.failed = true; fail('SourceBuffer 错误'); });
+
+    (async () => {
+      try {
+        const resp = await fetch(streamSrc(url, d.headers));
+        if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
+        track.reader = resp.body.getReader();
+        while (!st.stop && !st.failed && st === mergePlay) {
+          // 领先超过 45 秒就暂停预读，避免一口气把整段视频吃进内存
+          try {
+            const b = sb.buffered;
+            if (st.everStarted && b.length && b.end(b.length - 1) - v.currentTime > 45) {
+              await new Promise((r) => setTimeout(r, 300));
+              continue;
+            }
+          } catch (_) {}
+          const { value, done } = await track.reader.read();
+          if (done) { track.ended = true; break; }
+          if (value && value.byteLength) track.feed(value);
+        }
+        // 对端结束：等队列排空后尝试 endOfStream（两轨都结束才真正 close）
+        if (!st.stop && !st.failed && st === mergePlay) {
+          const wait = setInterval(() => {
+            if (st.stop || st.failed || st !== mergePlay) { clearInterval(wait); return; }
+            if (st.vTrack && st.vTrack.ended && (!st.aTrack || st.aTrack.ended)
+              && !st.vTrack.pushing && (!st.aTrack || !st.aTrack.pushing)
+              && !st.vTrack.queue.length && (!st.aTrack || !st.aTrack.queue.length)) {
+              clearInterval(wait);
+              try { if (ms.readyState === 'open') ms.endOfStream(); } catch (_) {}
+            }
+          }, 250);
+        }
+      } catch (e) {
+        if (!st.stop && !st.failed && st === mergePlay && e && e.name !== 'AbortError') {
+          fail('拉流失败：' + ((e && e.message) || e));
+        }
+      }
+    })();
+    return track;
+  };
+
+  // 拖到未缓冲区间：切到双流从属同步并从目标时间继续（原生 Range 定位）
+  const onSeeking = () => {
+    if (st.stop || st.failed || st !== mergePlay) return;
+    const t = v.currentTime;
+    const covered = (tr) => tr && isBufferedAt(tr.sb, t);
+    const ok = covered(st.vTrack) && (!st.aTrack || covered(st.aTrack));
+    if (ok) return;
+    const target = Math.max(0, t);
+    stopMergedPreview();
+    if (seq !== remotePreviewSeq) return;
+    setUrlStatus('跳转到未缓冲区间，已切到双流同步定位…');
+    playDualResolved(d, kindText, '定位已切双流', target);
+  };
+  try {
+    await opened;
+    if (st.stop || st !== mergePlay) return;
+    if (duration > 0) { try { ms.duration = duration; } catch (_) {} }
+    const sbV = ms.addSourceBuffer(vmime);
+    st.vTrack = makeTrack(pv.videoUrl || d.videoUrl, vmime, sbV);
+    if (amime && pv.audioUrl) {
+      const sbA = ms.addSourceBuffer(amime);
+      st.aTrack = makeTrack(pv.audioUrl, amime, sbA);
+    }
+    v.addEventListener('seeking', onSeeking);
+    st.handlers.push([v, 'seeking', onSeeking]);
+    st.timer = setInterval(updateChip, 500);
+    st.startTimer = setTimeout(() => {
+      if (!st.started && !st.stop && !st.failed && st === mergePlay) fail('合流启动超时');
+    }, 25000);
+  } catch (e) {
+    if (mergePlay === st) stopMergedPreview();
+    throw e;
+  }
+  scrollPreviewIntoView();
+}
+
+
+/* ---------------- 通道 C：双流从属同步（video 为主，audio 严格跟随） ---------------- */
+function playDualResolved(d, kindText, note = '', startAt = 0) {
+  const v = el.player;
+  const a = el.playerAudio;
+  const seq = ++remotePreviewSeq;
+  stopDualPreview();
+  clearRemoteAudio();
+
+  v.onerror = () => {
+    const e = v.error;
+    markPreviewError(e ? (e.message || ('媒体错误 ' + e.code)) : '视频流无法加载');
+  };
+  a.onerror = () => {
+    if (!v.error) setUrlStatus('音频轨加载失败，已切为静音预览；可直接点「下载视频」', true);
+  };
+
+  // 如有预览专用流（720p H.264 + AAC）优先用它：定位/解码都更轻，画面与合流通道一致
+  const pvSrc = d.preview && d.preview.mode === 'merge' && d.preview.videoUrl && d.preview.audioUrl ? d.preview : null;
+  v.src = streamSrc(pvSrc ? pvSrc.videoUrl : d.videoUrl, d.headers);
+  v.load();
+  a.src = streamSrc(pvSrc ? pvSrc.audioUrl : d.audioUrl, d.headers);
+  a.load();
+  v.playbackRate = 1;
+  a.playbackRate = 1;
+  a.volume = v.volume;
+  a.muted = v.muted;
+
+  el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+    + `<span class="chip" data-chip="flow">${note ? escapeHtml(note) + ' · ' : ''}双流从属同步</span>`
+    + '<span class="chip">音频跟随视频</span>'
+    + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
+
+  const st = { seq, raf: 0, tryTimer: 0, graceTimer: 0, handlers: [], audioHeld: false };
+  dualPlay = st;
+  const on = (t, ev, fn) => { t.addEventListener(ev, fn); st.handlers.push([t, ev, fn]); };
+  const bothReady = () => v.readyState >= 2 && a.readyState >= 2;
+
+  const syncAudio = (hard) => {
+    if (!a.src || a.readyState < 1) return;
+    const drift = a.currentTime - v.currentTime; // 正 = 音频超前
+    if (hard || Math.abs(drift) > 0.75) {
+      try { a.currentTime = v.currentTime; } catch (_) {}
+      a.playbackRate = 1;
+      return;
+    }
+    if (Math.abs(drift) > 0.06) {
+      // 平滑追赶：音频超前就略减速、落后就略加速（±8%），避免频繁 seek 爆音
+      a.playbackRate = Math.max(0.92, Math.min(1.08, 1 - drift * 0.35));
+    } else if (a.playbackRate !== 1) {
+      a.playbackRate = 1;
+    }
+  };
+
+  const tick = () => {
+    if (!dualPlay || dualPlay !== st) return;
+    if (v.readyState < 3) {
+      // 视频缓冲/等待：音频立刻暂停，避免视频卡住时音频继续往前跑
+      if (!a.paused) { try { a.pause(); } catch (_) {} st.audioHeld = true; }
+    } else if (st.audioHeld) {
+      if (!v.paused && !v.ended && bothReady()) {
+        st.audioHeld = false;
+        syncAudio(true);
+        a.play().catch(() => {});
+      }
+    }
+    if (!v.paused && !v.ended && !a.paused) syncAudio(false);
+    st.raf = requestAnimationFrame(tick);
+  };
+
+  on(v, 'play', () => {
+    if (bothReady()) { st.audioHeld = false; syncAudio(true); a.play().catch(() => {}); }
+  });
+  on(v, 'playing', () => {
+    if (bothReady()) { st.audioHeld = false; syncAudio(true); a.play().catch(() => {}); }
+    if (!v.error) setUrlStatus('解析成功 · 双流从属同步播放中');
+  });
+  on(v, 'waiting', () => {
+    st.audioHeld = true;
+    try { a.pause(); } catch (_) {}
+    setUrlStatus('视频缓冲中，音频已暂停跟随…');
+  });
+  on(v, 'stalled', () => { st.audioHeld = true; try { a.pause(); } catch (_) {} });
+  on(v, 'pause', () => { try { a.pause(); } catch (_) {} a.playbackRate = 1; });
+  on(v, 'seeking', () => { syncAudio(true); });
+  on(v, 'seeked', () => { syncAudio(true); });
+  on(v, 'ratechange', () => { a.playbackRate = v.playbackRate; });
+  on(v, 'volumechange', () => { a.volume = v.volume; a.muted = v.muted; });
+  on(v, 'ended', () => { try { a.pause(); } catch (_) {} });
+
+  if (startAt > 0.05) {
+    // 从合流通道跳转过来：元数据就绪后把两条流都定位到目标时间
+    const jump = () => { try { v.currentTime = startAt; a.currentTime = startAt; } catch (_) {} };
+    on(v, 'loadedmetadata', jump);
+    on(a, 'loadedmetadata', () => { try { a.currentTime = v.currentTime || startAt; } catch (_) {} });
+    if (v.readyState >= 1) jump();
+  }
+
+  // 视频与音频都缓冲到可播再起播（最多等 2.2s，之后先播视频）
+  const startIfReady = () => {
+    if (!dualPlay || dualPlay !== st) return false;
+    if (bothReady()) {
+      clearInterval(st.tryTimer);
+      st.tryTimer = 0;
+      st.audioHeld = false;
+      syncAudio(true);
+      v.play().catch(() => {});
+      a.play().catch(() => {});
+      return true;
+    }
+    return false;
+  };
+  st.tryTimer = setInterval(startIfReady, 120);
+  st.graceTimer = setTimeout(() => {
+    if (dualPlay === st) { if (st.tryTimer) { clearInterval(st.tryTimer); st.tryTimer = 0; } v.play().catch(() => {}); }
+  }, 2200);
+
+  st.raf = requestAnimationFrame(tick);
+  scrollPreviewIntoView();
+}
+
+/* ---------------- 通道 B：直连代理（单文件） / HLS 转封装 ---------------- */
+function playProxyResolved(d, kindText) {
+  const v = el.player;
+  ++remotePreviewSeq;
+  stopDualPreview();
+  clearRemoteAudio();
+  v.onerror = () => {
+    const e = v.error;
+    markPreviewError(e ? (e.message || ('媒体错误 ' + e.code)) : '视频流无法加载');
+  };
+  v.src = streamSrc(d.videoUrl, d.headers);
+  v.load();
+  el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+    + '<span class="chip" data-chip="flow">直连代理 · 单文件</span>'
+    + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
+  v.play().catch(() => { /* 需要用户点一下播放 */ });
+  scrollPreviewIntoView();
+}
+
+async function playHlsResolved(d, kindText) {
+  const v = el.player;
+  ++remotePreviewSeq;
+  stopMergedPreview();
+  stopDualPreview();
+  clearRemoteAudio();
+  v.removeAttribute('src');
+  v.load();
+  v.onerror = () => {
+    const e = v.error;
+    if (!v.error) return;
+    markPreviewError(e.message || ('媒体错误 ' + e.code));
+  };
+  el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+    + '<span class="chip">HLS 流 · 正在转封装，首次约 10~60 秒</span>'
+    + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
+  setUrlStatus('HLS 流，正在转封装…');
+
+  const r = await window.api.remux({ url: d.videoUrl, headers: d.headers, duration: d.duration });
+  if (!r.ok) {
+    setUrlStatus('预览失败：' + (r.error || '转封装失败'), true);
+    el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+      + '<span class="chip">HLS 转封装失败，可直接点「下载视频」</span>';
+    return;
+  }
+  v.src = 'media://local/?p=' + encodeURIComponent(r.path);
+  v.load();
+  v.onerror = null;
+  setUrlStatus(r.cached ? 'HLS 已转好，直接播放' : '转封装完成');
+  el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+    + '<span class="chip" data-chip="flow">本地转封装 · 单流</span>'
+    + `<span class="chip">来源 <b>${escapeHtml(kindText)}</b></span>`;
+  v.play().catch(() => { /* 需要用户点一下 */ });
+  scrollPreviewIntoView();
 }
 
 function safeName(s) {
@@ -2552,7 +3084,7 @@ async function loadFiles(paths) {
 
   el.stageEmpty.hidden = true;
   el.stageMedia.hidden = false;
-  clearRemoteAudio();
+  stopRemotePreview();
   el.player.src = 'media://local/?p=' + encodeURIComponent(first);
   el.player.load();
 
@@ -2996,9 +3528,13 @@ let inlineVid = null;   // { v, a }
 /** 换页/重绘前必须停掉，否则隐藏的音频轨会继续响 */
 function stopInlineVideo() {
   if (!inlineVid) return;
-  const { v, a } = inlineVid;
+  const st = inlineVid;
   inlineVid = null;
-  for (const el2 of [v, a]) {
+  if (st.raf) cancelAnimationFrame(st.raf);
+  for (const [t, ev, fn] of st.handlers || []) {
+    try { t.removeEventListener(ev, fn); } catch (_) {}
+  }
+  for (const el2 of [st.v, st.a]) {
     if (!el2) continue;
     try { el2.pause(); el2.removeAttribute('src'); el2.load(); } catch (_) { /* 已卸载 */ }
   }
@@ -3063,25 +3599,50 @@ async function loadViralVideo(v) {
     video.src = 'media://local/?p=' + encodeURIComponent(rm.path);
     if (hint) hint.textContent = rm.cached ? 'HLS 已缓存，直接播放' : '转封装完成';
   } else {
-    video.src = streamSrc(d.videoUrl, d.headers);
-    if (d.audioUrl) audio.src = streamSrc(d.audioUrl, d.headers);
-    if (hint) hint.textContent = d.audioUrl ? '音视频分离，已同步' : '单文件直连';
+    // 预览优先用 720p H.264 预览流（有则用，解码轻、定位快），与链接提取页一致
+    const pv = d.preview && d.preview.mode === 'merge' && d.preview.videoUrl && d.preview.audioUrl ? d.preview : null;
+    const hasAudio = !!(d.audioUrl || pv);
+    video.src = streamSrc(pv ? pv.videoUrl : d.videoUrl, d.headers);
+    if (hasAudio) audio.src = streamSrc(pv ? pv.audioUrl : d.audioUrl, d.headers);
+    if (hint) hint.textContent = hasAudio ? '音视频分离，音频跟随视频同步' : '单文件直连';
   }
 
-  // 两条流对齐：偏差超 300ms 才拉回，避免来回抖
-  const follow = () => {
-    if (!audio.src) return;
-    if (Math.abs(audio.currentTime - video.currentTime) > 0.3) audio.currentTime = video.currentTime;
+  // 双流从属同步：video 为主；video 缓冲时立刻停音频，rAF 平滑追帧（±8%），大幅偏差直接定位
+  const st = { v: video, a: audio, raf: 0, held: false, handlers: [] };
+  const on = (t, ev, fn) => { t.addEventListener(ev, fn); st.handlers.push([t, ev, fn]); };
+  const bothReady = () => video.readyState >= 2 && audio.readyState >= 2;
+  const sync = (hard) => {
+    if (!audio.src || audio.readyState < 1) return;
+    const drift = audio.currentTime - video.currentTime;
+    if (hard || Math.abs(drift) > 0.75) { try { audio.currentTime = video.currentTime; } catch (_) {} audio.playbackRate = 1; return; }
+    if (Math.abs(drift) > 0.06) audio.playbackRate = Math.max(0.92, Math.min(1.08, 1 - drift * 0.35));
+    else if (audio.playbackRate !== 1) audio.playbackRate = 1;
   };
-  video.addEventListener('play', () => { follow(); audio.play().catch(() => {}); });
-  video.addEventListener('pause', () => audio.pause());
-  video.addEventListener('seeking', follow);
-  video.addEventListener('seeked', follow);
-  video.addEventListener('timeupdate', follow);
-  video.addEventListener('ratechange', () => { audio.playbackRate = video.playbackRate; });
-  video.addEventListener('volumechange', () => { audio.volume = video.volume; audio.muted = video.muted; });
+  const tick = () => {
+    if (inlineVid !== st) return;
+    if (video.readyState < 3) {
+      if (!audio.paused) { try { audio.pause(); } catch (_) {} st.held = true; }
+    } else if (st.held && !video.paused && !video.ended && bothReady()) {
+      st.held = false; sync(true); audio.play().catch(() => {});
+    }
+    if (!video.paused && !video.ended && !audio.paused) sync(false);
+    st.raf = requestAnimationFrame(tick);
+  };
+  on(video, 'play', () => { if (bothReady()) { sync(true); audio.play().catch(() => {}); } });
+  on(video, 'playing', () => { if (bothReady()) { st.held = false; sync(true); audio.play().catch(() => {}); } });
+  on(video, 'waiting', () => { st.held = true; try { audio.pause(); } catch (_) {} });
+  on(video, 'stalled', () => { st.held = true; try { audio.pause(); } catch (_) {} });
+  on(video, 'pause', () => { try { audio.pause(); } catch (_) {} audio.playbackRate = 1; });
+  on(video, 'seeking', () => sync(true));
+  on(video, 'seeked', () => sync(true));
+  on(video, 'ratechange', () => { audio.playbackRate = video.playbackRate; });
+  on(video, 'volumechange', () => { audio.volume = video.volume; audio.muted = video.muted; });
+  on(video, 'ended', () => { try { audio.pause(); } catch (_) {} });
+  audio.volume = video.volume;
+  audio.muted = video.muted;
 
-  inlineVid = { v: video, a: audio };
+  inlineVid = st;
+  st.raf = requestAnimationFrame(tick);
   video.play().catch(() => { /* 自动播放被拦就让用户点 */ });
 }
 
