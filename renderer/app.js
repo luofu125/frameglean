@@ -1575,23 +1575,21 @@ function paintUrlResult() {
     });
     if (!r.ok) { setUrlStatus('存入失败：' + (r.error || ''), true); return; }
 
-    setUrlStatus('已存入爆款库，正在后台抓取互动数据…');
+    setUrlStatus('已存入爆款库，正在用内置浏览器无窗口采集…');
 
-    // 存完立刻自己去抓一次，省得用户还要跑一趟爆款库点刷新。
-    // 抖音拿不到互动数，那就只更新标题，别让用户白等。
+    // 存入后：用内置浏览器（涌现浏览器侧车）打开原文链接 → 截图 → 本地视觉模型分析 → 回填。
     // id 是 vt_1 / vt_2 递增的，取数字最大的那条就是刚加的（字符串排序会把 vt_9 排到 vt_10 前面）
     const num = (v) => parseInt(String(v.id).replace(/\D/g, ''), 10) || 0;
     const added = (r.state.virals || []).reduce((best, v) => (!best || num(v) > num(best) ? v : best), null);
     if (!added) return;
+    if (wbUI.data) wbUI.data = r.state;
 
-    const rf = await window.api.wbRefresh({ ids: [added.id] });
-    if (rf && rf.ok && rf.state) wbUI.data = rf.state;
-    if (rf && rf.ok) {
-      setUrlStatus(rf.stats
-        ? '已存入爆款库，互动数据已自动抓取'
-        : (rf.skipped ? '已存入爆款库（抖音拿不到互动数，需手动填）' : '已存入爆款库，这个站点没给互动数'));
-    } else {
-      setUrlStatus('已存入爆款库，互动数据抓取失败，可去爆款库点刷新重试');
+    // 原文链接优先用分享链接（作品页才有作者/互动数据），没有才退回解析出的地址
+    const sourceUrl = pickUrlFromText(state.urlInput) || d.videoUrl;
+    try {
+      await startEmergeCollect({ url: sourceUrl, title: added.title || d.title || '', viralId: added.id });
+    } catch (e) {
+      setUrlStatus('已存入爆款库；内置浏览器启动失败：' + (e && e.message || e), true);
     }
   };
 }
@@ -3127,6 +3125,7 @@ function renderViralDetail(v) {
       <button class="ghost" id="wbSaveV" type="button">保存</button>
       <button class="ghost" id="wbAutoDec" type="button">一键拆解</button>
       <button class="ghost" id="wbRefreshOne" type="button">刷新数据</button>
+      <button class="ghost" id="wbEmergeOne" type="button">内置浏览器采数据</button>
       <button class="ghost" id="wbCopyDec" type="button">复制拆解提示词</button>
       <button class="ghost" id="wbCopyRep" type="button">复制复刻提示词</button>
       <button class="ghost" id="wbToMat" type="button">存为素材</button>
@@ -3253,6 +3252,14 @@ function renderViralDetail(v) {
       btn.textContent = '刷新数据';
       wbToast(r.error || '刷新失败', true);
     }
+  };
+
+  $('wbEmergeOne').onclick = async () => {
+    const u = pickUrlFromText(v.url || '') || v.url || '';
+    if (!u) { wbToast('这条没有原文链接，无法用内置浏览器采集', true); return; }
+    // 先把当前表单内容存一下，避免采集期间切换页面丢改动
+    try { await window.api.wbMutate({ action: 'viral.update', payload: { id: v.id, patch: collectPatch() } }); } catch (_) {}
+    await startEmergeCollect({ url: u, title: ($('vTitle') && $('vTitle').value.trim()) || v.title, viralId: v.id });
   };
 
   $('wbCopyDec').onclick = async () => {
@@ -4025,5 +4032,356 @@ el.player.addEventListener('loadedmetadata', () => {
   paintRegion();
 });
 window.addEventListener('resize', paintRegion);
+
+/* ==================================================================
+ * 内置浏览器采集面板（涌现浏览器侧车 · 全程无窗口）
+ * 存入爆款库 / 详情页「内置浏览器采数据」触发：打开原文链接 → 截图 →
+ * 本地视觉模型分析 → 回填爆款库；首次需要扫码登录（在内嵌面板里展示二维码）。
+ * ================================================================== */
+const emergeUI = {
+  id: null,
+  session: null,
+  url: '',
+  title: '',
+  viralId: null,
+  timer: null,
+  pollTimer: null,
+  busy: false,
+  applied: false,
+  appliedInfo: null,
+  error: null,
+  lastShotUrl: '',
+  lastShotAt: 0,
+  visible: false,
+  autoZoomed: false,
+};
+
+function emergeHostOf(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return String(u || '').slice(0, 48); }
+}
+
+function ensureEmergeModal() {
+  if (document.getElementById('emergeMask')) return;
+  const div = document.createElement('div');
+  div.id = 'emergeMask';
+  div.className = 'emerge-mask';
+  div.hidden = true;
+  div.innerHTML = `
+    <div class="emerge-modal" role="dialog" aria-modal="true" aria-label="内置浏览器采集">
+      <div class="emerge-head">
+        <div class="emerge-head-main">
+          <span class="emerge-logo">涌</span>
+          <div>
+            <div class="emerge-title">内置浏览器采集</div>
+            <div class="emerge-sub" id="emergeSub"></div>
+          </div>
+        </div>
+        <button class="emerge-x" id="emergeCloseX" type="button" title="关闭">✕</button>
+      </div>
+      <div class="emerge-body">
+        <div class="emerge-shot-col">
+          <div class="emerge-shot-box">
+            <img id="emergeShot" alt="页面截图" hidden>
+            <div class="emerge-shot-ph" id="emergeShotPh">等待页面截图…</div>
+          </div>
+          <div class="emerge-shot-hint" id="emergeShotHint">全程无窗口运行；需要登录时在这里展示二维码，手机扫码即可，之后保持登录。</div>
+        </div>
+        <div class="emerge-side-col">
+          <div class="emerge-status-row">
+            <span class="emerge-badge" id="emergeBadge">启动中</span>
+            <span class="emerge-vision" id="emergeVision"></span>
+          </div>
+          <div class="emerge-msg" id="emergeMsg"></div>
+          <div class="emerge-steps" id="emergeSteps"></div>
+          <div class="emerge-result" id="emergeResult" hidden></div>
+          <div class="emerge-actions">
+            <button class="primary" id="emergeContinueBtn" type="button" hidden>我已完成登录，继续</button>
+            <button class="ghost" id="emergeRefreshBtn" type="button" hidden>刷新二维码</button>
+            <button class="ghost" id="emergeRetryBtn" type="button" hidden>重试</button>
+            <button class="ghost" id="emergeFallbackBtn" type="button" hidden>用旧方式刷新</button>
+            <span class="emerge-spacer"></span>
+            <button class="ghost" id="emergeCancelBtn" type="button">取消采集</button>
+            <button class="primary" id="emergeDoneBtn" type="button" hidden>完成</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="emerge-zoom-bar" id="emergeZoomBar">
+      <span class="emerge-zoom-tip">请用手机 App 扫描二维码登录（仅首次）；登录后会自动继续，也可以手动确认</span>
+      <span class="emerge-spacer"></span>
+      <button class="ghost" id="emergeZoomOutBtn" type="button">缩小查看</button>
+      <button class="primary" id="emergeZoomContinueBtn" type="button">我已完成登录，继续</button>
+    </div>`;
+  document.body.appendChild(div);
+
+  const act = async (action) => {
+    if (!emergeUI.id || emergeUI.busy) return;
+    emergeUI.busy = true;
+    try {
+      const r = await window.api.emergeAction({ id: emergeUI.id, action });
+      if (r.ok) {
+        emergeUI.session = r.session;
+        emergeUI.error = null;
+        renderEmerge();
+        if (action !== 'cancel') scheduleEmergePoll();
+      } else {
+        emergeUI.error = r.error || '操作失败';
+        renderEmerge();
+      }
+    } finally {
+      emergeUI.busy = false;
+    }
+  };
+
+  const closePanel = async () => {
+    const st = emergeUI.session && emergeUI.session.status;
+    const active = ['starting', 'opening', 'awaiting_login', 'analyzing'].includes(st);
+    if (active) {
+      if (!confirm('采集尚未完成，关闭将取消本次采集？')) return;
+      await act('cancel');
+    }
+    hideEmergePanel();
+  };
+
+  document.getElementById('emergeShot').onclick = () => {
+    const m = document.getElementById('emergeMask');
+    if (m) m.classList.toggle('zoom');
+  };
+  document.getElementById('emergeZoomOutBtn').onclick = () => {
+    const m = document.getElementById('emergeMask');
+    if (m) m.classList.remove('zoom');
+  };
+  document.getElementById('emergeZoomContinueBtn').onclick = () => act('continue');
+  document.getElementById('emergeCloseX').onclick = closePanel;
+  document.getElementById('emergeCancelBtn').onclick = async () => { await act('cancel'); };
+  document.getElementById('emergeContinueBtn').onclick = () => act('continue');
+  document.getElementById('emergeRefreshBtn').onclick = () => act('refresh');
+  document.getElementById('emergeRetryBtn').onclick = () => {
+    startEmergeCollect({ url: emergeUI.url, title: emergeUI.title, viralId: emergeUI.viralId });
+  };
+  document.getElementById('emergeFallbackBtn').onclick = async () => {
+    const vid = emergeUI.viralId;
+    hideEmergePanel();
+    if (!vid) return;
+    wbToast('正在用旧方式刷新数据…');
+    const r = await window.api.wbRefresh({ ids: [vid] });
+    if (r && r.ok) {
+      wbUI.data = r.state;
+      wbToast(r.stats ? '已拿到最新互动数据' : (r.skipped ? '旧方式也拿不到该站点互动数，请手动填' : '这个站点没给互动数'));
+      if (state.tool === 'workbench') renderForm();
+    } else {
+      wbToast((r && r.error) || '刷新失败', true);
+    }
+  };
+  document.getElementById('emergeDoneBtn').onclick = () => {
+    const st = emergeUI.session && emergeUI.session.status;
+    if (st === 'done') hideEmergePanel();
+    else closePanel();
+  };
+}
+
+function stopEmergePoll() {
+  if (emergeUI.pollTimer) { clearTimeout(emergeUI.pollTimer); emergeUI.pollTimer = null; }
+}
+
+function hideEmergePanel() {
+  stopEmergePoll();
+  const mask = document.getElementById('emergeMask');
+  if (mask) { mask.hidden = true; mask.classList.remove('zoom'); }
+  emergeUI.visible = false;
+  emergeUI.id = null;
+  emergeUI.session = null;
+  emergeUI.applied = false;
+  emergeUI.appliedInfo = null;
+}
+
+function scheduleEmergePoll(delay) {
+  stopEmergePoll();
+  emergeUI.pollTimer = setTimeout(pollEmerge, delay || 1000);
+}
+
+async function pollEmerge() {
+  if (!emergeUI.id || !emergeUI.visible) return;
+  const id = emergeUI.id;
+  let r;
+  try { r = await window.api.emergeState({ id }); } catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+  if (emergeUI.id !== id) return;
+  if (!r.ok) {
+    emergeUI.error = r.error || '读取采集状态失败';
+    renderEmerge();
+    if (!/找不到/.test(emergeUI.error)) scheduleEmergePoll(1500);
+    return;
+  }
+  emergeUI.session = r.session;
+  emergeUI.error = null;
+  await renderEmerge();
+  const st = r.session && r.session.status;
+  if (st === 'done') {
+    if (!emergeUI.applied) {
+      emergeUI.applied = true;
+      try {
+        const ap = await window.api.emergeApply({
+          viralId: emergeUI.viralId, fields: r.session.fields || {}, session: r.session,
+        });
+        emergeUI.appliedInfo = ap && ap.ok ? { applied: ap.applied || [], skipped: ap.skipped || [], state: ap.state } : { error: (ap && ap.error) || '回填失败' };
+        if (ap && ap.ok && ap.state) {
+          wbUI.data = ap.state;
+          if (state.tool === 'workbench') renderForm();
+          const applied = ap.applied || [];
+          wbToast(applied.length ? `已回填爆款库：${applied.join('、')}` : '采集完成，但字段已有值，未覆盖');
+          setUrlStatus('内置浏览器采集完成' + (applied.length ? `，已回填：${applied.join('、')}` : '（字段已有值，未覆盖）'));
+        } else {
+          wbToast('回填失败：' + emergeUI.appliedInfo.error, true);
+        }
+      } catch (e) {
+        emergeUI.appliedInfo = { error: String(e && e.message || e) };
+      }
+      renderEmerge();
+    }
+    return;
+  }
+  if (st === 'failed' || st === 'cancelled') return;
+  scheduleEmergePoll(st === 'awaiting_login' ? 1100 : 850);
+}
+
+const EMERGE_STATUS_TEXT = {
+  starting: '启动中', opening: '打开页面', awaiting_login: '等待扫码登录',
+  analyzing: '视觉模型分析中', done: '采集完成', failed: '采集失败', cancelled: '已取消',
+};
+const EMERGE_FIELD_LABEL = {
+  title: '标题', author: '作者', desc: '文案', like: '点赞', comment: '评论', collect: '收藏', share: '转发',
+};
+
+async function renderEmerge() {
+  ensureEmergeModal();
+  const s = emergeUI.session || {};
+  const st = s.status || 'starting';
+  const active = ['starting', 'opening', 'awaiting_login', 'analyzing'].includes(st);
+  $('emergeSub').textContent = `${emergeUI.title || s.sourceTitle || '爆款采集'} · ${emergeHostOf(s.url || emergeUI.url)}`;
+  const badge = $('emergeBadge');
+  badge.textContent = EMERGE_STATUS_TEXT[st] || st;
+  badge.className = 'emerge-badge st-' + st;
+
+  const emergeMsgParts = [emergeUI.error || s.message || ''];
+  if (s.warning) emergeMsgParts.push('提示：' + s.warning);
+  $('emergeMsg').textContent = emergeMsgParts.filter(Boolean).join('\n');
+  $('emergeVision').textContent = '';
+  // 需要扫码时自动放大截图（二维码占满屏幕便于扫描）；离开等待态自动还原
+  const maskEl = document.getElementById('emergeMask');
+  if (st === 'awaiting_login' && !emergeUI.autoZoomed) {
+    emergeUI.autoZoomed = true;
+    maskEl.classList.add('zoom');
+  } else if (st !== 'awaiting_login' && emergeUI.autoZoomed) {
+    emergeUI.autoZoomed = false;
+    maskEl.classList.remove('zoom');
+  }
+
+  // 截图
+  const img = $('emergeShot');
+  const ph = $('emergeShotPh');
+  const shot = s.shotUrl || null;
+  if (shot) {
+    const needsLive = st === 'awaiting_login';
+    const src = shot + (shot.includes('?') ? '&' : '?') + '_=' + Date.now();
+    if (needsLive || shot !== emergeUI.lastShotUrl) {
+      emergeUI.lastShotUrl = shot;
+      emergeUI.lastShotAt = Date.now();
+      img.onload = () => { img.hidden = false; ph.hidden = true; };
+      img.onerror = () => { img.hidden = true; ph.hidden = false; ph.textContent = st === 'awaiting_login' ? '等待登录二维码…' : '截图加载失败，重试中…'; };
+      img.src = src;
+    }
+    if (ph.textContent === '等待页面截图…' && st === 'awaiting_login') ph.textContent = '正在获取登录二维码…';
+  } else {
+    img.hidden = true; img.removeAttribute('src');
+    ph.hidden = false;
+    ph.textContent = st === 'starting' ? '正在启动内置浏览器…' : '等待页面截图…';
+    emergeUI.lastShotUrl = '';
+  }
+  $('emergeShotHint').textContent = st === 'awaiting_login'
+    ? '请用手机 App 扫描上方二维码完成登录（仅首次需要）。登录后会自动继续，之后全程无窗口复用登录态。'
+    : (st === 'analyzing' ? '本地视觉模型正在读取截图，识别标题、作者、点赞/评论/收藏/转发与文案。' : '全程无窗口运行；页面截图用于视觉模型分析与结果留证。点击截图可放大查看。');
+  $('emergeZoomContinueBtn').hidden = st !== 'awaiting_login';
+
+  // 步骤
+  const steps = s.steps || [];
+  const stepsEl = $('emergeSteps');
+  stepsEl.innerHTML = steps.slice(-12).map((x) => {
+    const t = String(x.ts || '').slice(11, 19);
+    return `<div class="emerge-step"><span class="emerge-dot"></span><span class="emerge-step-time">${escapeHtml(t)}</span><span class="emerge-step-lbl">${escapeHtml(x.label || '')}</span>${x.detail ? `<span class="emerge-step-det">${escapeHtml(String(x.detail).slice(0, 120))}</span>` : ''}</div>`;
+  }).join('') || '<div class="emerge-step"><span class="emerge-dot"></span><span class="emerge-step-lbl">准备中…</span></div>';
+  stepsEl.scrollTop = stepsEl.scrollHeight;
+
+  // 识别结果
+  const resEl = $('emergeResult');
+  const f = s.fields || {};
+  const src = s.sources || {};
+  const hasFields = Object.keys(f).some((k) => EMERGE_FIELD_LABEL[k] && f[k] !== null && f[k] !== '' && f[k] !== undefined);
+  if (hasFields) {
+    resEl.hidden = false;
+    const rows = ['title', 'author', 'like', 'comment', 'collect', 'share', 'desc'].filter((k) => f[k] !== null && f[k] !== undefined && f[k] !== '').map((k) => {
+      const val = k === 'desc' ? String(f[k]).slice(0, 90) + (String(f[k]).length > 90 ? '…' : '') : String(f[k]);
+      const from = src[k] === 'vision' ? '视觉' : (src[k] === 'dom' ? '页面' : '');
+      return `<div class="emerge-frow"><span class="emerge-fk">${EMERGE_FIELD_LABEL[k]}</span><span class="emerge-fv">${escapeHtml(val)}</span>${from ? `<span class="emerge-fs">${from}</span>` : ''}</div>`;
+    }).join('');
+    let extra = '';
+    if (emergeUI.appliedInfo) {
+      if (emergeUI.appliedInfo.error) extra = `<div class="emerge-apply err">回填失败：${escapeHtml(emergeUI.appliedInfo.error)}</div>`;
+      else {
+        const ap = emergeUI.appliedInfo.applied || [];
+        const sk = emergeUI.appliedInfo.skipped || [];
+        extra = `<div class="emerge-apply">已回填：${ap.length ? escapeHtml(ap.join('、')) : '无（字段已有值）'}${sk.length ? ` · 保留原值：${escapeHtml(sk.join('、'))}` : ''}</div>`;
+      }
+    }
+    resEl.innerHTML = `<div class="emerge-res-title">识别结果</div>${rows}${extra}`;
+  } else {
+    resEl.hidden = true;
+    resEl.innerHTML = '';
+  }
+
+  // 按钮
+  $('emergeContinueBtn').hidden = st !== 'awaiting_login';
+  $('emergeRefreshBtn').hidden = st !== 'awaiting_login';
+  $('emergeRetryBtn').hidden = !(st === 'failed' || st === 'cancelled');
+  $('emergeFallbackBtn').hidden = !(st === 'failed' && emergeUI.viralId);
+  $('emergeCancelBtn').hidden = !active;
+  const doneBtn = $('emergeDoneBtn');
+  if (st === 'done') { doneBtn.hidden = false; doneBtn.textContent = '完成'; }
+  else if (st === 'failed' || st === 'cancelled') { doneBtn.hidden = false; doneBtn.textContent = '关闭'; }
+  else doneBtn.hidden = true;
+  $('emergeCancelBtn').disabled = emergeUI.busy;
+}
+
+async function startEmergeCollect({ url, title, viralId }) {
+  ensureEmergeModal();
+  stopEmergePoll();
+  emergeUI.id = null;
+  emergeUI.session = { status: 'starting', message: '正在启动内置浏览器（无窗口）…', steps: [], fields: {} };
+  emergeUI.url = url || '';
+  emergeUI.title = title || '';
+  emergeUI.viralId = viralId || null;
+  emergeUI.applied = false;
+  emergeUI.appliedInfo = null;
+  emergeUI.error = null;
+  emergeUI.lastShotUrl = '';
+  emergeUI.visible = true;
+  emergeUI.autoZoomed = false;
+  const mask = document.getElementById('emergeMask');
+  mask.hidden = false;
+  mask.classList.remove('zoom');
+  renderEmerge();
+
+  const r = await window.api.emergeCollect({ url, title, viralId });
+  if (!r || !r.ok) {
+    emergeUI.error = (r && r.error) || '启动内置浏览器失败';
+    emergeUI.session = { status: 'failed', message: emergeUI.error, steps: [], fields: {} };
+    renderEmerge();
+    setUrlStatus('已存入爆款库；内置浏览器启动失败：' + emergeUI.error, true);
+    return;
+  }
+  emergeUI.id = r.session.id;
+  emergeUI.session = r.session;
+  renderEmerge();
+  scheduleEmergePoll(500);
+}
 
 boot();

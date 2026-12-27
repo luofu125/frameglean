@@ -14,6 +14,17 @@ const asr = require('./asr');
 const ytdlp = require('./ytdlp');
 const wb = require('./workbench');
 const { Updater } = require('./updater');
+const { EmergeBridge } = require('./emerge');
+
+// 测试/多开隔离：显式指定独立用户数据目录（不影响正常启动）
+if (process.env.FRAMEGLEAN_USER_DATA) {
+  try { app.setPath('userData', path.resolve(process.env.FRAMEGLEAN_USER_DATA)); } catch (_) {}
+}
+
+// 测试/多开隔离：显式指定独立用户数据目录（不影响正常启动）
+if (process.env.FRAMEGLEAN_USER_DATA) {
+  try { app.setPath('userData', path.resolve(process.env.FRAMEGLEAN_USER_DATA)); } catch (_) {}
+}
 
 // 解析完直接预览，不需要用户再点一次播放（必须在 app ready 之前设置）
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -25,6 +36,28 @@ let win = null;
 let FFMPEG = 'ffmpeg';
 let FFPROBE = 'ffprobe';
 let updater = null;
+let emerge = null;
+
+/** 内置浏览器侧车（懒启动：第一次采集时拉起，退出时随主进程结束） */
+function getEmerge() {
+  if (!emerge) {
+    emerge = new EmergeBridge({
+      app,
+      getVision: () => {
+        try {
+          const c = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf8'));
+          return (c && c.vision) || {};
+        } catch (_) { return {}; }
+      },
+      log: (line) => {
+        try {
+          if (/失败|错误|超时|Error|error|退出/.test(line)) console.log('[emerge] ' + line);
+        } catch (_) {}
+      },
+    });
+  }
+  return emerge;
+}
 
 const tasks = new Map();
 const downloads = new Map();
@@ -307,6 +340,17 @@ app.on('web-contents-created', (_e, contents) => {
     // 主界面是 SPA，解析窗口只该在 http(s) 里跳；其它协议一律拦掉
     if (!/^(https?|file|about|devtools):/i.test(url)) e.preventDefault();
   });
+
+  // 子框架（广告/嵌套 iframe/播放器）也可能跳 bitbrowser:// 等私有协议；
+  // will-navigate 只覆盖主框架，这里把子框架导航与 302 跳转一并拦住，
+  // 否则 Chromium 会把未知协议交给 Windows → 弹「获取打开此链接的应用」黑框。
+  const SAFE_NAV = /^(https?|file|about|blob|data|devtools):/i;
+  contents.on('will-frame-navigate', (details) => {
+    if (!SAFE_NAV.test(details.url || '')) details.preventDefault();
+  });
+  contents.on('will-redirect', (details) => {
+    if (!SAFE_NAV.test(details.url || '')) details.preventDefault();
+  });
 });
 
 const MEDIA_EXT = new Set(Object.keys(MIME));
@@ -395,6 +439,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  try { if (emerge) emerge.stop(); } catch (_) {}
   for (const s of asrSessions.values()) {
     if (s && s.tmpDir) { try { fs.rmSync(s.tmpDir, { recursive: true, force: true }); } catch (_) {} }
   }
@@ -1133,6 +1178,99 @@ ipcMain.handle('wb:refresh', async (event, { ids, auto, staleHours } = {}) => {
     errors,
   };
 });
+
+/* ------------------------------------------------------------------ *
+ * 内置浏览器采集（涌现浏览器侧车，全程无窗口）
+ * 流程：链接提取「存入爆款库」→ 侧车持久化 Profile 打开原文链接 → 截图 →
+ *      本地视觉模型分析 → 回填爆款条目（只补空/零值，不覆盖已有数据）
+ * ------------------------------------------------------------------ */
+ipcMain.handle('emerge:collect', async (_e, { url, title, viralId } = {}) => {
+  try {
+    const session = await getEmerge().collectStart({ url, title, viralId });
+    return { ok: true, session };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+});
+
+ipcMain.handle('emerge:state', async (_e, { id } = {}) => {
+  try {
+    return { ok: true, session: await getEmerge().collectState(id) };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+});
+
+ipcMain.handle('emerge:action', async (_e, { id, action } = {}) => {
+  try {
+    return { ok: true, session: await getEmerge().collectAction(id, action) };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+});
+
+ipcMain.handle('emerge:vision', async () => {
+  try { return { ok: true, ...(await getEmerge().visionStatus()) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+/** 把采集字段回填到爆款条目：只补空/零值，保留用户手填数据 */
+ipcMain.handle('emerge:apply', async (_e, { viralId, fields, session } = {}) => wbSerialize(async () => {
+  const s = wb.load();
+  const v = s.virals.find((x) => x.id === viralId);
+  if (!v) return { ok: false, error: '找不到对应的爆款条目（可能已被删除）' };
+  const f = fields || {};
+  const applied = [];
+  const skipped = [];
+  const num = (x) => { const n = Number(x); return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0; };
+  const hasNum = (x) => x !== null && x !== undefined && x !== '' && Number.isFinite(Number(x));
+  const str = (x, max) => String(x == null ? '' : x).trim().slice(0, max);
+
+  if (str(f.title, 160)) {
+    const cur = str(v.title, 160);
+    if (!cur || cur === '未命名' || /^(抖音|抖音视频|哔哩哔哩|b站|小红书|快手)(短视频)?$/i.test(cur)) {
+      v.title = str(f.title, 160);
+      applied.push('标题');
+    } else skipped.push('标题');
+  }
+  if (str(f.author, 60) && !str(v.author, 60)) {
+    v.author = str(f.author, 60);
+    applied.push('作者');
+  } else if (str(f.author, 60)) skipped.push('作者');
+  let statCount = 0;
+  for (const [k, label] of [['like', '点赞'], ['comment', '评论'], ['collect', '收藏'], ['share', '转发']]) {
+    if (hasNum(f[k]) && num(f[k]) > 0 && !(num(v[k]) > 0)) {
+      v[k] = num(f[k]);
+      applied.push(label);
+      statCount++;
+    } else if (hasNum(f[k]) && num(f[k]) > 0) skipped.push(label);
+  }
+  if (str(f.desc, 4000)) {
+    if (!str(v.copyText, 4000)) {
+      v.copyText = str(f.desc, 4000);
+      applied.push('文案');
+    } else skipped.push('文案');
+    if (!v.desc) v.desc = str(f.desc, 4000);
+  }
+  if (str(f.cover, 500) && !v.cover) v.cover = str(f.cover, 500);
+  if (Array.isArray(f.tags) && f.tags.length && !v.tags) v.tags = f.tags.slice(0, 12);
+
+  if (session && session.id) v.collectSession = session.id;
+  // 留一张截图作证据（userData/emerge-shots/<viralId>.png）
+  try {
+    if (session && session.shotUrl) {
+      const dest = path.join(app.getPath('userData'), 'emerge-shots', String(viralId) + '.png');
+      const ok = await getEmerge().saveScreenshot(session, dest);
+      if (ok) v.collectShot = dest;
+    }
+  } catch (_) { /* 截图留证失败不影响回填 */ }
+  v.refreshedAt = new Date().toISOString();
+  v.refreshError = '';
+  v.statsSource = 'emerge-browser';
+  if (statCount > 0) v.statsCount = statCount;
+  await wb.save(s);
+  return { ok: true, state: s, applied, skipped };
+}));
 
 /** yt-dlp 自更新：官方 -U 会自己下载并替换，并校验完整性 */
 ipcMain.handle('app:updateYtdlp', async () => {

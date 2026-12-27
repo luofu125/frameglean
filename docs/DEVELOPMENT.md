@@ -340,21 +340,28 @@ contents.setWindowOpenHandler(({ url }) => {
 contents.on('will-navigate', (e, url) => {
   if (!/^(https?|file|about|devtools):/i.test(url)) e.preventDefault();
 });
+// 子框架/302 跳转也要拦（2026-12-27 补：抖音页内 iframe 重定向到 bitbrowser:// 仍会弹系统黑框）
+const SAFE_NAV = /^(https?|file|about|blob|data|devtools):/i;
+contents.on('will-frame-navigate', (d) => { if (!SAFE_NAV.test(d.url || '')) d.preventDefault(); });
+contents.on('will-redirect', (d) => { if (!SAFE_NAV.test(d.url || '')) d.preventDefault(); });
 ```
 
-注册在 `web-contents-created` 上而不是单个窗口，这样解析用的隐藏窗口也覆盖到。
+注册在 `web-contents-created` 上而不是单个窗口，这样解析用的隐藏窗口也覆盖到；`browser-resolver.js` 的隐藏窗口另有 `setWindowOpenHandler(() => ({ action: 'deny' }))` 与同款导航/重定向拦截兜底。
 
 顺带修了 `shell:open`：它原来只会 `shell.openPath`，传网址进来是无效的。
 现在 http(s) 走 `openExternal`，其它协议直接返回 false。
 
-### 存入即抓数据
+### 存入即抓数据（2026-12-27 起：内置浏览器采集）
 
-「存入爆款库」原来只 `viral.add`，用户还得跑去爆款库点刷新才有互动数。
-现在存完立刻 `wbRefresh({ids:[新id]})`：
+「存入爆款库」现在改为调起**内置浏览器采集**（全程无窗口）：
 
-- 新 id 用「数字后缀取最大」找，不能用字符串排序（`vt_9` 会排在 `vt_10` 前面）；
-- 抖音会走到「跳过」分支，状态栏直说「抖音拿不到互动数，需手动填」；
-- 抓完把 `wbUI.data` 同步成最新 state，免得用户切过去看到旧数据。
+- 入口：`renderer/app.js` 的 `urlToViral` → `startEmergeCollect`；爆款详情页另有「内置浏览器采数据」按钮；失败面板可回退旧的「用旧方式刷新」（`wbRefresh`）。
+- 侧车：`emerge.js`（`EmergeBridge`）懒启动 `resources/emerge-browser/src/index.mjs serve`（Node，随机端口；开发/打包由 `_pkg/sync-emerge.js` 从 `E:\涌现\项目\涌现浏览器` 同步），把 `%APPDATA%\FrameGlean` 下的数据目录/Profile 传给侧车；主进程退出时 `stop()` 结束侧车及其拉起的 llama-server。
+- 主进程 IPC：`emerge:collect` / `emerge:state` / `emerge:action`（continue/refresh/cancel）/ `emerge:apply`（回填爆款条目，只补空或 0 值，保留已有标题/手填数据；截图留证 `%APPDATA%\FrameGlean\emerge-shots\<viralId>.png`）/ `emerge:vision`（模型健康检查）。
+- 采集流程：headless 系统 Chrome/Edge（持久化 Profile `%APPDATA%\FrameGlean\emerge-profile`）打开原文链接 → 截图 → DOM 抽取 → 本地视觉模型分析（OpenAI 兼容多模态 `/v1`，`llama-server --reasoning off`）→ 字段合并。遇登录弹窗先用 `findLoginCloseInPage` 自动点右上角 ×（失败按 Esc），关不掉或仍强制登录才 `awaiting_login`，面板放大展示实时截图二维码供扫码 → `continue`。
+- 字段抽取要点：抖音互动数按 `[data-e2e="detail-video-info"]` 内「赞/评/藏/转」四连数字顺序解析并排除「粉丝/获赞」；作者多候选打分（右侧作者块优先，排除评论区与「我的/首页/推荐」）；文案剥离尾部计数/举报/发布时间；视觉提示要求计数原样抄写页面字符串（如 `7.9万`）由 `parseCount` 换算。
+- 旧 id 约定仍保留：新 id 用「数字后缀取最大」找（不能用字符串排序，`vt_9` 会排在 `vt_10` 前）；抓完同步 `wbUI.data`。
+- 旧 `wbRefresh` 保留为回退：抖音仍只更新标题，明确提示需手动填；其余站点并发 4 刷新不变。
 
 ### 详情页内嵌播放器
 
@@ -408,13 +415,13 @@ contents.on('will-navigate', (e, url) => {
 | 逐个 frame 读文本 | 5 个 frame，其中一个就是 `rmc-nocaptcha`（验证码） |
 | **页面内实时截流（webRequest 截媒体请求）** | **通，4.2 秒拿到 video+audio** |
 
-结论：**抖音的视频/文案能拿，互动数拿不到**。根因是自动化环境被风控——
-页面里挂着 `rmc-nocaptcha` 验证码 iframe，正文信息面板根本不渲染（只渲染播放器和页脚）。
-所以：
+结论（**旧 yt-dlp / `wbRefresh` 路线**）：抖音的视频/文案能拿，互动数拿不到——自动化环境被风控，页面挂着 `rmc-nocaptcha`，信息面板不渲染。所以：
 
 - `wb:autoDecompose` 对抖音走 `resolveWithBrowser`，不再先跑 yt-dlp 白等十几秒；
 - `wb:refresh` 对抖音只更新标题，并明确告诉用户「互动数需要手动填」，不假装成功；
 - 两条路径失败时把**两边**的错误都报出来（原来只报 yt-dlp 的，页面解析的真实原因被吃掉）。
+
+**2026-12-27 更新**：互动数改由「内置浏览器采集」路线解决——无头 Chrome 持久化 Profile 打开作品页，未登录时出现的登录弹窗只是遮罩，先自动点 × 关闭；实测无登录态即可从 DOM 读全「作者/赞/评/藏/转/文案/话题」，模型不可用时也能取数（19s 含自动关弹窗与视觉分析）。旧 `wbRefresh` 对抖音的行为保持不变。
 
 ### 拆解结果只填了一半
 
@@ -540,7 +547,9 @@ E:\视频提取\            仓库根（源码 + 成品）
 ├── asr.js               文案提取：找 Python、抽音轨、跑 whisper、解析进度与字幕格式
 ├── workbench.js         内容工作台：state.json 读写、Markdown 镜像、提示词、统计
 ├── asr_worker.py        whisper 子进程（逐段打印，父进程据此算进度）
-├── preload.js           contextBridge 安全桥
+├── preload.js           contextBridge 安全桥（含 emerge* 采集桥）
+├── emerge.js            内置浏览器采集桥：懒启动侧车（emerge-browser/src/index.mjs serve）、IPC 转发与回填\留证
+├── emerge-browser/      采集侧车同步副本（不进库；源在 E:\涌现\项目\涌现浏览器，_pkg/sync-emerge.js 生成）
 ├── assets/              运行时图标（窗口/任务栏）
 ├── bin/                 随包二进制（不进 asar，走 extraResource）
 │   ├── ffmpeg.exe       ffmpeg 6.1.1 essentials（static）
@@ -585,7 +594,7 @@ npm run dist      # 产出 dist/FrameGlean-win32-x64/
 ```
 
 用 `@electron/packager`，`--asar` 打成一个包、`prune` 剔掉 devDependencies。
-排除 `_test` / `build` / `dist`。
+排除 `_test` / `build` / `dist` / `emerge-browser`（侧车另走 extraResource）。
 
 `bin/` 和 `models/` 走 `extraResource` 落到 `resources/` 下，**不能进 asar**——
 `whisper-cli.exe` / `ffmpeg.exe` 是外部进程，读不到 asar 里的文件。
@@ -598,6 +607,7 @@ cd _pkg && node pack.js
 
 打包后才会暴露的四个坑：
 
+0. **内置采集侧车**：`_pkg/pack.js` 打包前先跑 `_pkg/sync-emerge.js`，把源项目复制到 `emerge-browser/` 并作为 `extraResource` 落到 `resources/emerge-browser/`；同步脚本可用 `EMERGE_SRC` 覆盖源目录，缺少 `node_modules/playwright-core` 会报错。本地视觉模型不随包，路径在 `resources/emerge-browser/.env`（`VISION_*`）或 `config.json` 的 `vision`，未配置时采集退回 DOM 抽取。
 1. **asar 里的文件外部进程读不到**。`asr_worker.py` 要交给 python 执行，
    打包后 `__dirname` 指向 `app.asar` 内部，python 打不开 —— `asr.js` 里的
    `resolveWorker()` 会先把它复制到 `%TEMP%\videoextract-asr\` 再执行。
@@ -622,4 +632,5 @@ cd _pkg && node pack.js
 - **页面截流拿到的是网页画质**：如 1024×576，不是原片。要原片得走解析服务。
 - **文案提取是 CPU 推理**：`small` 模型大约 1 分钟音频耗时 5~9 秒；长视频建议先用「剪辑片段」切出需要的段落。`tiny` 更快但错字明显。
 - **文案提取不做说话人分离**：单人或混音素材都能转，但不会标 `[说话人N]`。
-- **无安装包**：当前是免安装目录形态。如需分发单文件 exe，可用 electron-builder 打包。
+- **安装包**：NSIS 安装包见 `_pkg/installer.nsi`（产出 `FrameGlean-<ver>-windows-amd64-setup.exe`，支持应用内自动更新）；快捷方式文件名自 2026-12-27 起为 `FrameGlean.lnk`（桌面/开始菜单），开始菜单文件夹与应用显示名仍为「拾帧 FrameGlean」。
+- **内置浏览器采集依赖本机环境**：需要系统 Chrome 或 Edge（侧车用 `playwright-core` 驱动，不随包浏览器）；本地视觉模型与 llama-server 路径需按本机修改 `resources/emerge-browser/.env`，否则只做 DOM 抽取。

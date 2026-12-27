@@ -208,6 +208,14 @@ async function resolveOnce(pageUrl, opts = {}) {
     },
   });
   win.webContents.setUserAgent(UA);
+  // 解析窗口兜底：隐藏页面里的任何子框架/跳转只允许 http(s) 等安全协议，绝不交给系统处理私有协议
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-frame-navigate', (d) => {
+    if (!/^(https?|about|blob|data):/i.test((d && d.url) || '')) d.preventDefault();
+  });
+  win.webContents.on('will-redirect', (d) => {
+    if (!/^(https?|about|blob|data):/i.test((d && d.url) || '')) d.preventDefault();
+  });
 
   let meta = { title: '', cover: '' };
   let closed = false;

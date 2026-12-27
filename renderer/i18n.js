@@ -359,7 +359,23 @@
   "检查中…": "Checking…",
   "校验中…": "Verifying…",
   "正在安装…": "Installing…",
-  "用「sample.mp4」": "Use \"sample.mp4\""
+  "用「sample.mp4」": "Use \"sample.mp4\"",
+  "内置浏览器采集": "Built-in Browser Capture",
+  "内置浏览器采数据": "Capture via Built-in Browser",
+  "启动中": "Starting",
+  "打开页面": "Opening page",
+  "等待扫码登录": "Waiting for QR login",
+  "视觉模型分析中": "Analyzing with vision model",
+  "采集完成": "Capture complete",
+  "采集失败": "Capture failed",
+  "已取消": "Cancelled",
+  "我已完成登录，继续": "I've logged in — continue",
+  "刷新二维码": "Refresh QR code",
+  "取消采集": "Cancel capture",
+  "用旧方式刷新": "Refresh the old way",
+  "识别结果": "Extracted fields",
+  "缩小查看": "Zoom out",
+  "请用手机 App 扫描二维码登录（仅首次）；登录后会自动继续，也可以手动确认": "Scan the QR code with the mobile app (first time only). Capture continues automatically after login."
 };
 
   /* 带变量的动态文案：整句匹配（^...$），避免误伤用户数据 */

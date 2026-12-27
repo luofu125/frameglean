@@ -9,6 +9,8 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
 !define APP_NAME "拾帧 FrameGlean"
+; 快捷方式显示名：只叫 FrameGlean（去掉“拾帧”）；应用名/安装包名/开始菜单文件夹/卸载项等保持 APP_NAME 不变
+!define SHORTCUT_NAME "FrameGlean"
 !define APP_EXE "FrameGlean.exe"
 !define APP_VERSION "2.2.0"
 !define APP_PUBLISHER "小拙"
@@ -79,8 +81,11 @@ Section "安装 ${APP_NAME}" SecInstall
   SetOutPath "$INSTDIR"
   File /r "..\FrameGlean\*"
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
-  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  ; 清理旧版带“拾帧”的快捷方式，避免升级后桌面/开始菜单出现两个图标
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  Delete "$DESKTOP\${APP_NAME}.lnk"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+  CreateShortcut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\${APP_ID}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\${APP_ID}" "Version" "${APP_VERSION}"
@@ -99,7 +104,9 @@ Section "安装 ${APP_NAME}" SecInstall
 SectionEnd
 
 Section "Uninstall"
+  Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
   Delete "$DESKTOP\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\${SHORTCUT_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
   RMDir /r "$INSTDIR"

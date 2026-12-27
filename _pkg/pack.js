@@ -9,6 +9,8 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'dist');
+const { syncEmerge, DEST: EMERGE_DIR } = require('./sync-emerge');
+syncEmerge();
 
 /* 默认只带一个小模型（修改意见 B1）：small 及以上留给 asr.downloadModel 首次使用时在线下载。
  * 可用 PACK_MODEL 指定文件名（默认 ggml-base-q5_1.bin，约 60MB）。找不到时退回原 models/ 目录。 */
@@ -48,6 +50,7 @@ packager({
   extraResource: [
     path.join(ROOT, 'bin'),
     MODELS_DIR,
+    EMERGE_DIR,
   ],
   ignore: [
     /[\\/]android([\\/]|$)/,
@@ -64,6 +67,7 @@ packager({
     /[\\/]\.git([\\/]|$)/,
     /[\\/]bin([\\/]|$)/,
     /[\\/]models([\\/]|$)/,
+    /[\\/]emerge-browser([\\/]|$)/,
     // 成品目录、快捷方式与打包输出目录，不进安装包
     /[\\/]视频提取 Studio[^\\/]*([\\/]|$)/,
     /[\\/]FrameGlean[^\\/]*([\\/]|$)/,

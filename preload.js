@@ -107,6 +107,13 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('app:prefill-out', (_e, p) => cb(p));
   },
 
+  /* 内置浏览器采集（涌现浏览器侧车） */
+  emergeCollect: (payload) => ipcRenderer.invoke('emerge:collect', payload),
+  emergeState: (payload) => ipcRenderer.invoke('emerge:state', payload),
+  emergeAction: (payload) => ipcRenderer.invoke('emerge:action', payload),
+  emergeApply: (payload) => ipcRenderer.invoke('emerge:apply', payload),
+  emergeVision: () => ipcRenderer.invoke('emerge:vision'),
+
   /* 应用更新 */
   updaterCheck: () => ipcRenderer.invoke('updater:check'),
   updaterDownload: () => ipcRenderer.invoke('updater:download'),
