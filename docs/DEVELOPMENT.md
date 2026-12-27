@@ -146,8 +146,10 @@
 stream://media?u=<encodeURIComponent(直链)>&r=<Referer>&ua=<User-Agent>
 ```
 
-- 主进程带上 `Referer`/`UA` 去取，把 `Range` 原样透传，所以能拖进度条
+- 主进程带上 `Referer`/`UA` 去取（`net.fetch`，Chromium 网络栈，跟随系统代理），把 `Range` 原样透传，所以能拖进度条
+- 应用启动时清掉宿主注入的 `HTTP(S)_PROXY` 等环境变量：`yt-dlp` 子进程与 `stream://` 代理必须走同一出口。否则 yt-dlp 经 env 代理解析出的 googlevideo 直链带有 `ip=` 锁定参数，主进程直连会被 416/403 拒绝，远程预览卡在 0:00（2026-12-27 修复，见 CHANGELOG）
 - 抖音的音视频是两条流，预览时 `<video>` 播画面、`<audio>` 播声音，靠时间戳对齐（偏差 >300ms 才拉回，避免抖动）
+- 媒体 `error` 会显示到状态栏/标签，不再无声卡住
 
 这样在桌面端也能「点开就能看」，而且不用先落盘。
 

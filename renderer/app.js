@@ -1642,10 +1642,27 @@ async function playResolved(d) {
   bindDualAudio();
 
   const kindText = { browser: '页面截流', bilibili: 'B 站', douyin: '抖音', direct: '直链', custom: '解析服务', ytdlp: 'yt-dlp' }[d.kind] || '远程';
+  const markPreviewError = (msg) => {
+    const why = String(msg || '视频流无法加载').slice(0, 80);
+    setUrlStatus('预览加载失败：' + why + '（可直接点「下载视频」）', true);
+    if (el.metaBar) {
+      el.metaBar.innerHTML = '<span class="chip chip-live">远程预览</span>'
+        + `<span class="chip">加载失败：${escapeHtml(why)}</span>`
+        + '<span class="chip">可直接点「下载视频」</span>';
+    }
+  };
 
   el.stageEmpty.hidden = true;
   el.stageMedia.hidden = false;
   el.metaBar.hidden = false;
+  // 远程流失败时不要一直停在 0:00：把媒体错误直接显示到状态栏/标签里
+  el.player.onerror = () => {
+    const e = el.player.error;
+    markPreviewError(e ? (e.message || ('媒体错误 ' + e.code)) : '视频流无法加载');
+  };
+  el.playerAudio.onerror = () => {
+    if (!el.player.error) setUrlStatus('音频轨加载失败，预览可能无声；可直接点「下载视频」', true);
+  };
 
   // HLS：<video> 不认 m3u8，先用 ffmpeg 转成本地 mp4 再播
   if (d.hls) {
@@ -1676,6 +1693,7 @@ async function playResolved(d) {
 
   el.player.src = streamSrc(d.videoUrl, d.headers);
   el.player.load();
+
 
   if (d.audioUrl) {
     el.playerAudio.src = streamSrc(d.audioUrl, d.headers);

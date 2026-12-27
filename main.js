@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, nativeTheme, net } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = fs.promises;
@@ -21,9 +21,12 @@ if (process.env.FRAMEGLEAN_USER_DATA) {
   try { app.setPath('userData', path.resolve(process.env.FRAMEGLEAN_USER_DATA)); } catch (_) {}
 }
 
-// 测试/多开隔离：显式指定独立用户数据目录（不影响正常启动）
-if (process.env.FRAMEGLEAN_USER_DATA) {
-  try { app.setPath('userData', path.resolve(process.env.FRAMEGLEAN_USER_DATA)); } catch (_) {}
+// 统一网络出口：清掉宿主进程注入的 HTTP(S)_PROXY 等环境变量（IDE/沙箱/终端代理）。
+// 否则 yt-dlp 子进程会走 env 代理，拿到「锁定代理出口 IP」的直链（googlevideo 的 ip= 参数），
+// 而主进程 fetch / Chromium 不走 env 代理 → 请求被拒（HTTP 416/403），远程预览卡在 0:00。
+// 桌面应用统一走系统网络（系统代理 / TUN / WARP）；yt-dlp 与 Chromium 都认 Windows 系统代理。
+for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']) {
+  try { delete process.env[k]; } catch (_) {}
 }
 
 // 解析完直接预览，不需要用户再点一次播放（必须在 app ready 之前设置）
@@ -213,7 +216,10 @@ function registerStreamProtocol() {
       const range = request.headers.get('Range');
       if (range) headers.Range = range;
 
-      const res = await fetch(target, { headers, redirect: 'follow' });
+      // 用 Electron net.fetch（Chromium 网络栈，认 Windows 系统代理）而不是 Node 全局 fetch：
+      // 这样远程流与解析/页面加载走同一条出口，系统代理开启时也能正常播放。
+      const res = await net.fetch(target, { headers, redirect: 'follow' });
+      if (!res.ok) console.error(`[stream] HTTP ${res.status} ${target.slice(0, 80)}`);
 
       const out = { 'Access-Control-Allow-Origin': '*' };
       for (const k of ['content-type', 'content-length', 'content-range',
