@@ -72,7 +72,7 @@ android {
             it.systemProperty("robolectric.offline", "true")
             it.systemProperty(
                 "robolectric.dependency.dir",
-                providers.gradleProperty("robolectricDir").getOrElse("E:/涌现/工具/frameglean-android/robolectric"),
+                providers.gradleProperty("robolectricDir").orElse(providers.environmentVariable("ROBOLECTRIC_DIR")).getOrElse("E:/涌现/工具/frameglean-android/robolectric"),
             )
         }
     }
