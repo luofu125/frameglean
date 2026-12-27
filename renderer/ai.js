@@ -56,7 +56,9 @@ const aiUI = {
   viewErr: '',
   loading: true,
   busy: false,
-  draft: { goal: '', url: '', provider: '', maxSteps: 24 },
+  draft: { goal: '', url: '', provider: '', maxSteps: 24, keepOpen: true },
+  spaceId: null,
+  spaceNote: '',
   note: '',
   rawOpen: false,
   sig: '',
@@ -119,12 +121,15 @@ function renderAiBrowser() {
   if (aiUI.view === 'new') aiPaintNew();
   else if (aiUI.view === 'run' && aiUI.runId) {
     if (aiUI.run) aiPaintRun(); else aiPaintRunLoading();
+  } else if (aiUI.view === 'space' && aiUI.spaceId && typeof aiPaintSpace === 'function') {
+    aiPaintSpace(true);
   } else aiPaintSpaces();
   aiStartPoll(0);
 }
 
 function aiOnLeave() {
   aiStopPoll();
+  if (typeof aiSpaceOnLeave === 'function') aiSpaceOnLeave();
 }
 
 function aiStopPoll() {
@@ -155,6 +160,8 @@ async function aiPollTick() {
     else if (s === 'waiting_user') d = 1300;
     else if (!aiUI.run) d = 500;
     else d = 3000;
+  } else if (aiUI.view === 'space') {
+    d = 850;
   }
   if (d > 0) aiUI.timer = setTimeout(aiPollTick, d);
 }
@@ -185,12 +192,13 @@ function aiPaintTop() {
         </svg>
       </span>
       <div class="ai-brand-txt">
-        <div class="ai-brand-title">AI 浏览</div>
-        <div class="ai-brand-sub">面向 AI 自主使用的内置浏览器 · Spaces</div>
+        <div class="ai-brand-title">AI 工作台</div>
+        <div class="ai-brand-sub">面向 Agent 的并行空间 · 你操作你的，AI 在后台干它的</div>
       </div>
     </div>
     <div class="ai-top-chips">${chips}</div>
     <div class="ai-top-actions">
+      ${aiUI.view !== 'space' ? '<button class="ghost" id="aiTopWin" type="button">窗口视图</button>' : ''}
       ${aiUI.view !== 'spaces' ? '<button class="ghost" id="aiTopSpaces" type="button">Spaces 总览</button>' : ''}
       ${aiUI.view !== 'new' ? '<button class="primary" id="aiTopNew" type="button">＋ 新建任务</button>' : ''}
     </div>`;
@@ -198,6 +206,8 @@ function aiPaintTop() {
   if (b1) b1.onclick = aiGoSpaces;
   const b2 = document.getElementById('aiTopNew');
   if (b2) b2.onclick = () => aiOpenNew();
+  const b3 = document.getElementById('aiTopWin');
+  if (b3) b3.onclick = () => { if (typeof openAiSpaceWindow === 'function') openAiSpaceWindow(aiUI.spaceId); };
 }
 
 /* ------------------------------------------------------------------ *
@@ -332,8 +342,12 @@ function aiPaintSpaces() {
   dyn.innerHTML = `
     <div class="ai-spaces">
       <div class="ai-spaces-head">
-        <div class="ai-spaces-count"><b>${cards.length}</b> Space${cards.length === 1 ? '' : 's'}<span class="ai-spaces-sub">· 每个任务一个独立空间</span></div>
-        <div class="ai-spaces-hint">${aiUI.status ? '引擎 ' + aiEsc(aiUI.status.engine || 'chromium') + ' · 无窗口运行' : ''}</div>
+        <div class="ai-spaces-count"><b>${cards.length}</b> Space${cards.length === 1 ? '' : 's'}<span class="ai-spaces-sub">· 每个任务一个独立空间，AI 后台并行互不干扰</span></div>
+        <div class="ai-spaces-tools">
+          <button type="button" class="ghost ai-win-btn" data-ai-act="win-views" title="在可交互窗口与 AI 空间之间切换">窗口视图</button>
+          <button type="button" class="ghost ai-win-btn" data-ai-act="win-new-human" title="新建一个你自己浏览操作的窗口，AI 同时在后台干活">＋ 我的窗口</button>
+          <span class="ai-spaces-hint">${aiUI.status ? '引擎 ' + aiEsc(aiUI.status.engine || 'chromium') + ' · 静音后台运行' : ''}</span>
+        </div>
       </div>
       ${errChip}
       ${empty}
@@ -349,11 +363,12 @@ function aiPaintSpaces() {
  * ------------------------------------------------------------------ */
 function aiOpenNew(prefill) {
   if (prefill) {
-    aiUI.draft = {
+      aiUI.draft = {
       goal: prefill.goal || '',
       url: prefill.url || '',
       provider: prefill.provider || '',
       maxSteps: prefill.maxSteps || 24,
+      keepOpen: prefill.keepOpen !== false,
     };
   }
   aiUI.view = 'new';
@@ -393,6 +408,7 @@ function aiPaintNew() {
           <label class="ai-field ai-field-narrow"><span>最大步骤</span>
             <input id="aiSteps" type="number" min="1" max="60" step="1" value="${Math.max(1, Math.min(60, Number(aiUI.draft.maxSteps) || 24))}"></label>
         </div>
+        <label class="ai-check-row"><input type="checkbox" id="aiKeepOpen"${aiUI.draft.keepOpen !== false ? ' checked' : ''}><span>完成后保留结果窗口供我接手（关掉中间页，只留结果页在窗口切换里）</span></label>
         ${configured ? '' : '<div class="ai-new-note">尚未配置 AI 模型：可先用「离线演示策略」体验完整流程，或去 <button type="button" class="ai-linkbtn" data-ai-act="open-settings">设置 → AI 模型</button> 填写接口地址、模型名与 Key。</div>'}
         <div class="ai-inline-err" id="aiNewErr"${aiUI.newErr ? '' : ' hidden'}>${aiEsc(aiUI.newErr || '')}</div>
         <div class="ai-new-actions">
@@ -419,6 +435,8 @@ function aiPaintNew() {
   if (p) p.onchange = () => { aiUI.draft.provider = p.value; };
   const n = document.getElementById('aiSteps');
   if (n) n.oninput = () => { aiUI.draft.maxSteps = Number(n.value) || 24; };
+  const ko = document.getElementById('aiKeepOpen');
+  if (ko) ko.onchange = () => { aiUI.draft.keepOpen = ko.checked; };
 }
 
 async function aiSubmitNew() {
@@ -441,11 +459,13 @@ async function aiSubmitNew() {
   aiUI.busy = true;
   const btn = document.getElementById('aiStartBtn');
   if (btn) { btn.disabled = true; btn.textContent = '正在创建…'; }
+  const keepOpen = draft.keepOpen !== false;
   const r = await window.api.emergeAiCreate({
     goal,
     url: String(draft.url || '').trim() || undefined,
     provider,
     max_steps: maxSteps,
+    keep_open: keepOpen,
   }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
   aiUI.busy = false;
   if (!r || !r.ok) {
@@ -462,7 +482,8 @@ async function aiSubmitNew() {
   aiUI.viewErr = '';
   aiUI.rawOpen = false;
   aiUI.sig = '';
-  aiUI.draft = { goal: '', url: '', provider: '', maxSteps: 24 };
+  aiUI.draft = { goal: '', url: '', provider: '', maxSteps: 24, keepOpen };
+  if (typeof agentHubRefresh === 'function') agentHubRefresh();
   aiPaintTop();
   if (aiUI.run) aiPaintRun(); else aiPaintRunLoading();
   aiStartPoll(120);
@@ -820,6 +841,10 @@ function aiPaintRun() {
  * ------------------------------------------------------------------ */
 async function aiPollOnce() {
   if (state.tool !== 'ai-browser') return;
+  if (aiUI.view === 'space') {
+    if (typeof aiSpacePoll === 'function') await aiSpacePoll();
+    return;
+  }
   if (aiUI.view === 'spaces') {
     const [st, rr, sr] = await Promise.all([
       window.api.emergeAiStatus().catch((e) => ({ ok: false, error: String((e && e.message) || e) })),
@@ -933,6 +958,7 @@ async function aiResume() {
  * ------------------------------------------------------------------ */
 function aiOnDynInput(e) {
   if (e.target && e.target.id === 'aiResumeNote') aiUI.note = e.target.value;
+  if (e.target && e.target.id === 'aiWinNote') aiUI.spaceNote = e.target.value;
 }
 
 function aiOnDynKey(e) {
@@ -960,6 +986,18 @@ function aiOnDynClick(e) {
   const actEl = e.target && e.target.closest ? e.target.closest('[data-ai-act]') : null;
   if (actEl) {
     const act = actEl.dataset.aiAct;
+    if (act === 'win-open') { if (typeof openAiSpaceWindow === 'function') openAiSpaceWindow(actEl.dataset.spaceId); return; }
+    if (act === 'win-new-human') { if (typeof aiCreateHumanWindow === 'function') aiCreateHumanWindow(); return; }
+    if (act === 'win-views') { if (typeof openAiSpaceWindow === 'function') openAiSpaceWindow(aiUI.spaceId); return; }
+    if (act === 'win-close') { if (typeof aiCloseSpaceWindow === 'function') aiCloseSpaceWindow(actEl.dataset.spaceId); return; }
+    if (act === 'win-takeover') { if (typeof aiSpaceTakeoverCurrent === 'function') aiSpaceTakeoverCurrent(); return; }
+    if (act === 'win-handback') { if (typeof aiSpaceHandbackCurrent === 'function') aiSpaceHandbackCurrent(); return; }
+    if (act === 'win-back' || act === 'win-forward' || act === 'win-reload') { if (typeof aiSpaceSimpleNav === 'function') aiSpaceSimpleNav(act === 'win-back' ? 'back' : (act === 'win-forward' ? 'forward' : 'reload')); return; }
+    if (act === 'win-type') { if (typeof aiSpaceTypeFromBar === 'function') aiSpaceTypeFromBar(); return; }
+    if (act === 'win-press') { if (typeof aiSpacePressKey === 'function') aiSpacePressKey(actEl.dataset.key); return; }
+    if (act === 'win-ai-follow') { if (typeof aiSpaceFollowWithAi === 'function') aiSpaceFollowWithAi(); return; }
+    if (act === 'win-open-run') { aiOpenRun(actEl.dataset.runId); return; }
+    if (act === 'win-tab') { if (typeof aiSpaceActivateTab === 'function') aiSpaceActivateTab(actEl.dataset.label); return; }
     if (act === 'new') { aiOpenNew(); return; }
     if (act === 'spaces') { aiGoSpaces(); return; }
     if (act === 'start') { aiSubmitNew(); return; }

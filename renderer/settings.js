@@ -21,6 +21,7 @@ const setUI = {
 
 const SET_TABS = [
   ['general', '通用'],
+  ['agent', 'Agent 与提示音'],
   ['ai', 'AI 模型'],
   ['parse', '链接解析'],
   ['download', '下载与预览'],
@@ -144,6 +145,7 @@ function renderSettingsBody() {
   }
   const d = setUI.data;
   switch (setUI.tab) {
+    case 'agent': host.innerHTML = setHtmlAgent(d); bindSetAgent(); break;
     case 'ai': host.innerHTML = setHtmlAi(d); bindSetAi(); break;
     case 'parse': host.innerHTML = setHtmlParse(d); bindSetParse(); break;
     case 'download': host.innerHTML = setHtmlDownload(d); bindSetDownload(); break;
@@ -251,6 +253,130 @@ function bindSetGeneral() {
   };
   bindDir('video');
   bindDir('sub');
+}
+
+/* ---------------- Agent 与提示音 ---------------- */
+const AGENT_SOUND_OPTIONS = [
+  ['chime', 'BitComet 经典双音', '清脆金属铃、上扬双音，像下载完成一样明确'],
+  ['bell', '水晶单铃', '只叮一声，干净透亮、余音自然'],
+  ['marimba', '柔和木琴', '温润木质双音，深夜或安静环境不吵'],
+  ['arcade', '轻快三音', '轻快上扬的三连音，多任务并行时辨识度高'],
+];
+
+function setHtmlAgent(d) {
+  const a = Object.assign({ soundEnabled: true, sound: 'chime', volume: 80, onlyBackground: false, notifyOnError: false, desktopNotify: false, startOnAi: true, maxConcurrent: 3 }, d.cfg.agent || {});
+  const cards = AGENT_SOUND_OPTIONS.map(([id, name, desc]) => `
+    <div class="set-snd-card${a.sound === id ? ' on' : ''}" data-snd-card="${id}" role="button" tabindex="0">
+      <div class="set-snd-head">
+        <label class="set-snd-radio"><input type="radio" name="setAgentSoundRadio" value="${id}"${a.sound === id ? ' checked' : ''}><b>${escapeHtml(name)}</b></label>
+        <button type="button" class="ghost set-snd-try" data-snd-preview="${id}">试听</button>
+      </div>
+      <div class="set-snd-desc">${escapeHtml(desc)}</div>
+    </div>`).join('');
+  const switchRow = (id, title, desc, on) => `
+    <div class="set-row">
+      <div class="set-row-txt"><b>${escapeHtml(title)}</b><em>${escapeHtml(desc)}</em></div>
+      <label class="switch"><input type="checkbox" id="${id}"${on ? ' checked' : ''}><span class="sw-track"><span class="sw-thumb"></span></span></label>
+    </div>`;
+  return `
+    <div class="set-sec-title">Agent 并行与完成提醒 <span class="set-sec-hint">后台 AI 干活全程静音，完成后只响一声</span></div>
+    <div class="set-card set-pad">
+      ${switchRow('setAgentSoundOn', '完成后响一声', '任何空间里的 AI 任务完成时播放一次提示音；工作过程中绝不发声', a.soundEnabled)}
+      <div class="set-snd-grid" id="setAgentSndGrid">${cards}</div>
+      <div class="set-row set-vol-row">
+        <div class="set-row-txt"><b>提示音音量</b><em>拖动松手可试听当前音量效果</em></div>
+        <div class="set-vol-ctl"><input type="range" id="setAgentVol" min="0" max="100" step="5" value="${Number(a.volume)}"><span id="setAgentVolVal">${Number(a.volume)}%</span></div>
+      </div>
+    </div>
+    <div class="set-card">
+      ${switchRow('setAgentBgOnly', '仅在我没看该任务现场时响', '正在盯着这个任务的结果页时不响；切去别的页面干活时完成会响', a.onlyBackground)}
+      ${switchRow('setAgentErrSound', '任务失败时也提示一声', '默认关闭：失败只在工作台标红，不额外打扰；开启后失败也会响一次并弹卡片', a.notifyOnError)}
+      ${switchRow('setAgentDeskNotify', '完成时发 Windows 系统通知', '系统通知本身设为静音（不会重复响系统提示音），点击通知可直接跳到任务现场', a.desktopNotify)}
+    </div>
+    <div class="set-sec-title">并行与默认界面</div>
+    <div class="set-card">
+      <div class="set-row">
+        <div class="set-row-txt"><b>同时并行的 AI 任务数</b><em>1–6，默认 3；多个任务在各自独立空间同时干活（改动后内置浏览器空闲时自动重启生效）</em></div>
+        <div class="set-btnrow"><input type="number" id="setAgentMaxConc" class="set-num" min="1" max="6" step="1" value="${Number(a.maxConcurrent) || 3}"></div>
+      </div>
+      ${switchRow('setAgentStartOnAi', '启动后默认进入 AI 工作台', '打开 FrameGlean 直接进入 Agent 工作台；关闭则回到「媒体信息」页（左侧工具全部保留）', a.startOnAi)}
+    </div>
+    <div class="set-card">
+      <div class="set-row">
+        <div class="set-row-txt"><b>保存并立即生效</b><em id="setAgentHint">调整提示音开关与音量不会重启后台浏览器、不打断正在跑的 AI</em></div>
+        <div class="set-btnrow">
+          <button class="ghost" id="setAgentPreview" type="button">试听当前音效</button>
+          <button class="primary" id="setAgentSave" type="button">保存</button>
+        </div>
+      </div>
+      <div class="set-status" id="setAgentStatus" style="padding:0 18px 12px"></div>
+    </div>`;
+}
+
+function bindSetAgent() {
+  const cur = () => Object.assign({}, (setUI.data && setUI.data.cfg && setUI.data.cfg.agent) || {});
+  const collect = () => {
+    const sel = document.querySelector('input[name="setAgentSoundRadio"]:checked');
+    const clamp = (v, lo, hi, def) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+    return {
+      ...cur(),
+      soundEnabled: !!document.getElementById('setAgentSoundOn')?.checked,
+      sound: sel ? sel.value : 'chime',
+      volume: clamp(document.getElementById('setAgentVol')?.value, 0, 100, 80),
+      onlyBackground: !!document.getElementById('setAgentBgOnly')?.checked,
+      notifyOnError: !!document.getElementById('setAgentErrSound')?.checked,
+      desktopNotify: !!document.getElementById('setAgentDeskNotify')?.checked,
+      maxConcurrent: clamp(document.getElementById('setAgentMaxConc')?.value, 1, 6, 3),
+      startOnAi: !!document.getElementById('setAgentStartOnAi')?.checked,
+    };
+  };
+  const playPreview = (id, vol) => {
+    const snd = id || collect().sound;
+    const v = vol !== undefined ? vol : collect().volume;
+    if (window.agentHub && typeof window.agentHub.playSound === 'function') {
+      window.agentHub.playSound(snd, v);
+    } else if (typeof playAgentSoundFallback === 'function') {
+      playAgentSoundFallback(snd, v);
+    }
+  };
+
+  document.querySelectorAll('#setAgentSndGrid [data-snd-preview]').forEach((b) => {
+    b.onclick = (e) => { e.stopPropagation(); playPreview(b.dataset.sndPreview); };
+  });
+  document.querySelectorAll('#setAgentSndGrid [data-snd-card]').forEach((card) => {
+    card.onclick = (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-snd-preview]')) return;
+      const id = card.dataset.sndCard;
+      const radio = card.querySelector('input[type="radio"]');
+      if (radio) radio.checked = true;
+      document.querySelectorAll('#setAgentSndGrid [data-snd-card]').forEach((c) => c.classList.toggle('on', c.dataset.sndCard === id));
+      playPreview(id); // 点卡片选中即试听，方便挑
+    };
+  });
+  const vol = document.getElementById('setAgentVol');
+  const volVal = document.getElementById('setAgentVolVal');
+  if (vol) {
+    vol.oninput = () => { if (volVal) volVal.textContent = vol.value + '%'; };
+    vol.onchange = () => playPreview(undefined, Number(vol.value));
+  }
+  const prevBtn = document.getElementById('setAgentPreview');
+  if (prevBtn) prevBtn.onclick = () => playPreview();
+  const saveBtn = document.getElementById('setAgentSave');
+  if (saveBtn) saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    const st = document.getElementById('setAgentStatus');
+    try {
+      const patch = { agent: collect() };
+      const r = await window.api.setConfig(patch);
+      if (setUI.data && r && r.agent) setUI.data.cfg.agent = r.agent;
+      else if (setUI.data) setUI.data.cfg.agent = patch.agent;
+      if (window.agentHub && r && r.agent) window.agentHub.cfg = { ...window.agentHub.cfg, ...r.agent };
+      if (st) { st.textContent = '已保存并立即生效'; st.classList.remove('err'); }
+      setMsg('Agent 与提示音设置已保存');
+    } catch (e) {
+      if (st) { st.textContent = '保存失败：' + String((e && e.message) || e); st.classList.add('err'); }
+    } finally { saveBtn.disabled = false; }
+  };
 }
 
 /* ---------------- AI 模型 ---------------- */

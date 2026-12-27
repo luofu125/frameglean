@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-12-27 — Agent 优先重构：ego(lite) 窗口切换、人机并行接管与 BitComet 风格完成提示音
+
+### 新增
+
+- **面向经常使用 Agent 的用户重排首页与侧栏**：
+  - 左侧分组「AI」改为「Agent」，首项改名「AI 工作台」（`ai-browser`）；默认启动首页即为 AI 工作台（`config.json` 的 `agent.startOnAi` 可关；`--tool` / `--url` / `--autorun` / 显式载入媒体文件优先，不被默认首页覆盖，载入媒体时自动切到媒体信息页）。
+  - 右上角原「设置」按钮改为 **`ego(lite)` 窗口/空间切换器**（`#egoSwitchBtn`，带运行中任务数角标）：任何页面点击弹出非模态切换面板（`renderer/agent-hub.js`），显示「FrameGlean 工具台」（一键回你刚才用的工具）、「＋ 我的窗口」（自己浏览网页的人工空间）与各 AI 空间的实时缩略图、归属徽章（AI 干活中 / 你已接管 / 待人工 / 我的窗口）和目标，支持直接进入窗口、接管、交还 AI、关闭窗口；底部可直达 AI 工作台总览与提示音设置。
+  - 左下角侧栏「设置」字体由 12px 放大到 **15px 加粗**（图标 20px），统一设置仍从左侧栏底部打开。
+- **窗口现场视图（AI 工作台第 4 视图 `space`，`renderer/ai-space.js`）**：
+  - 顶部窗口标签条（AI 空间与我的窗口并列）随时切换窗口、关闭窗口、新建窗口/任务；浏览器栏支持后退/前进/刷新、地址栏回车跳转、多页签切换（`activate`）。
+  - **我接管（暂停 AI）→ 直接人工操作 → 交还 AI 继续干**闭环：侧车 `RunManager.takeOverSpace` 给正在运行的会话置 `userPaused`（中断正在进行的模型请求不重试），在当前工具动作结束后进入 `waiting_user`；对未执行的同批剩余工具调用自动补齐 `role=tool` 消息（`_fillSkippedTools`，同时修复 `handoff`/`finish` 多工具调用时跳过剩余调用可能导致的孤立 `tool_calls` 接口报错）。人在截图上单击/双击/滚轮，点画面后直接敲英文/回车/方向键，中文通过下方输入条 `keyboard.insertText` 输入（支持输入法文本）；交还调 `manager.releaseSpace` → 原空间 `resume` 续跑并带上人工备注。
+  - 「我的窗口」：通过侧车 `POST /api/spaces` 创建的纯人工浏览器空间（`ownership='user'`，不绑定 AI 任务），人可自由浏览，同时其他空间里的 AI 照常后台工作。
+  - **完成后保留结果窗口**：FrameGlean 新建任务默认传 `keep_open: true`——任务完成后只保留当前结果页（关闭中间过程页省内存）并把窗口归属转为 `'user'` 供人继续操作（侧车 `keep_open` 默认仍为 `false`，保持原 API/测试契约不变；`tools.mjs` 的 `finish` 分支与 `manager.mjs` 的 `_closeSpace` 同步支持）。
+- **人机并行与全局后台监控（`renderer/agent-hub.js`，不随工具页切换销毁）**：
+  - 离开 AI 工作台后任务照常后台跑；切到非 AI 工具页且后台有未结束任务时，右下角浮出「AI 后台干活中」胶囊（点击展开任务进度列表、点任务直达现场、一键开关完成提示音）。
+  - 完成时弹出右上角非模态完成卡片（8 秒自动消失，点「查看」直达任务现场）；可选发 Windows 系统通知（HTML5 `Notification` 指定 `silent: true`，**不让系统通知再响一遍系统声**）。
+  - 后台轮询走新增轻量 `emerge:aiMonitor` IPC：侧车未运行时不拉起侧车只做健康探测，不增加纯视频工具使用开销。
+- **完成提示音（BitComet 下载完成提示风格，后台 AI 全程静音）**：
+  - **AI 浏览器与采集浏览器都加 `--mute-audio`**（侧车 `chromium.mjs` / `collector.mjs`），网页自动播放视频也不会在后台发出声音；任务执行过程不播放任何声音，只在完成时响一次（失败默认不响，可单独开启）。
+  - **4 种原创合成音效**（`build/make-sounds.py` 用 Python 正弦/泛音与指数衰减包络合成 44.1kHz WAV，无版权依赖）：`chime.wav`（默认「BitComet 经典双音」，C6→G6 纯五度上扬金属铃）、`bell.wav`（「水晶单铃」，单声余韵）、`marimba.wav`（「柔和木琴」双音）、`arcade.wav`（「轻快三音」琶音），位于 `assets/sounds/`（随 asar 打包）。
+  - 播放采用 Web Audio API（`AudioContext.decodeAudioData` + `GainNode` 精确音量控制，解码失败自动回退双音振荡器合成）；主进程 `webPreferences` 显式设 `autoplayPolicy: 'no-user-gesture-required'`，保证后台无人点击时也能正常响铃。
+  - **严格「只响一声」**：每个 run 完成状态在发声音前先写入 `notified` 集合（内存 + `localStorage` 最近 200 条防重启重响），首次拉取快照把历史终态全部记为已通知（不补响老任务），异步解码并发拉取也只触发一次播放；试听单独计数互不污染。
+- **统一设置新增第 7 个页签「Agent 与提示音」（`settings.js` `agent`）**：提示音开关、4 音效卡片选择即试听 + 单独试听按钮、音量滑条（松手试听）、仅后台时响、失败也响、Windows 通知、并行任务数 1–6（默认 3，写 `MAX_CONCURRENT_RUNS`）、启动默认进入 AI 工作台开关。对应 `config.json` 的 `agent` 段（主进程 `normAgent` 校验并随 `config:get` / `config:set` 返回）。
+- **新增侧车空间 HTTP 接口与桥接**：侧车 `app.mjs` 增加 `POST /api/spaces`（人工空间）、`GET|DELETE /api/spaces/:id`、`GET /api/spaces/:id/screenshot`（JPEG 实时截图，`Cache-Control: no-store`，CORS 放行 DELETE）、`POST .../input`（AI 运行时未接管返回 409 防抢鼠标；支持 click/dblclick/wheel/type/press/goto/back/forward/reload）、`POST .../takeover`、`POST .../handback`、`POST .../activate`；`GET /api/spaces` 每项附加当前活动页 `url`/`title` 与最近关联任务 `runId`/`runStatus`/`goal`。FrameGlean `emerge.js` / `main.js` / `preload.js` 补齐对应 `emergeAiSpace*` 桥接方法。
+
+### 加固
+
+- `EmergeBridge.ensure()`：已有侧车子进程仍存活但健康检查暂时超时时，延长等待（最长 15s 重试）而不另起第二个侧车进程；确认持续无响应才先清理旧进程再重启，避免高负载下重复拉起导致空间「丢失」到另一实例。
+- 侧车 `emerge.js` 侧车桥启动时同步把 `agent.maxConcurrent` 注入 `MAX_CONCURRENT_RUNS`；`config:set` 只在 `vision` 或 `agent.maxConcurrent` 变化时触发 `restartIfIdle()`，改音量/提示音开关等纯前端设置不重启后台浏览器。
+
+### 验证
+
+- 侧车：`npm test` 20/20、`npm run test:e2e` 11/11、`npm run verify` 10/10 保持通过；新增 `test/spaces-e2e.mjs`（`npm run test:spaces`）验证我的窗口输入转发与严格 `tool_calls` 配对的接管/交还续跑（2/2 通过）。
+- FrameGlean 端到端：新增 `test/frameglean-agent-e2e.mjs`（`npm run test:agent-e2e`，真实 Chrome + 本地假 OpenAI 服务严格校验工具配对），验证默认 AI 工作台、顶部 `ego(lite)` 按钮、左下设置 15px 字号、音效试听/持久化、英文零中文残留、布局几何断言（输入框不被挤宽、键盘条不被任务坞遮挡）、2 个后台任务并行时人在其他页操作不被抢界面 + 完成**恰好响 2 声且多等 2.2s 不重复响**、点卡片「查看」直达现场、`ego(lite)` 面板进窗口→接管→截图坐标点击 + 中文输入（页面 title 实测变为 `B:1:人输入的中文`）→交还续跑成功且原空间不变且只多响 1 声、结果窗口保留归属人。开发版、安装版（`FG_PACKAGED=1`）、绿色版（`FG_EXE`）全部通过；原有 `test:frameglean-ai`、`test:frameglean-ai-err`、`test:frameglean`（爆款库采集）与 CLI `--tool`/`--shot` 也全部回归通过。
+
 ## 2026-12-27 — AI 浏览（参考 ego lite 形态）与统一设置 · 标题栏 ffmpeg 信息移入设置
 
 ### 新增

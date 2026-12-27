@@ -46,10 +46,11 @@ const VISION_ENV_MAP = {
 };
 
 class EmergeBridge {
-  constructor({ app, getVision, getAi, log } = {}) {
+  constructor({ app, getVision, getAi, getAgent, log } = {}) {
     this.app = app;
     this.getVision = getVision || (() => ({}));
     this.getAi = getAi || (() => ({}));
+    this.getAgent = getAgent || (() => ({}));
     this.logger = log || (() => {});
     this.proc = null;
     this.baseUrl = null;
@@ -87,8 +88,18 @@ class EmergeBridge {
   }
 
   async ensure() {
-    if (await this.healthy(1200)) return this.baseUrl;
+    if (await this.healthy(1500)) return this.baseUrl;
     if (this.starting) { await this.starting; return this.baseUrl; }
+    // 已有侧车子进程仍存活时，不因单次健康检查超时（高负载常见）而另起第二个侧车导致空间丢失
+    if (this.proc && this.proc.exitCode === null) {
+      const deadline = Date.now() + 15000;
+      while (Date.now() < deadline) {
+        await sleep(300);
+        if (this.proc && this.proc.exitCode !== null) break;
+        if (await this.healthy(1200)) return this.baseUrl;
+      }
+      if (this.proc && this.proc.exitCode === null) { this.stop(); await sleep(150); }
+    }
     this.starting = this._launch().finally(() => { this.starting = null; });
     await this.starting;
     return this.baseUrl;
@@ -110,6 +121,9 @@ class EmergeBridge {
       COLLECT_PROFILE_DIR: path.join(userData, 'emerge-profile'),
       BROWSER_ENGINE: 'chromium',
       HEADLESS: 'true',
+      // 后台 AI 浏览器强制静音：干活过程零声音，完成提示音由桌面端统一播放
+      MUTE_AUDIO: '1',
+      MAX_CONCURRENT_RUNS: String(Math.max(1, Math.min(6, Number((this.getAgent() || {}).maxConcurrent) || 3))),
       EMERGE_AUTH_TOKEN: '',
       LOG_LEVEL: 'info',
     };
@@ -257,6 +271,13 @@ class EmergeBridge {
     return { ...h, baseUrl: this.baseUrl };
   }
 
+  /** 后台完成提醒监控专用：侧车未启动时直接返回空（不为此把浏览器拉起来） */
+  async aiMonitor() {
+    if (!this.baseUrl || !(await this.healthy(900))) return { running: false, runs: [], baseUrl: this.baseUrl || '' };
+    const d = await this._request('/api/runs', { timeoutMs: 8000 });
+    return { running: true, baseUrl: this.baseUrl, runs: (d.runs || []).map((r) => this._absRun(r)) };
+  }
+
   async aiRuns() {
     const d = await this._request('/api/runs', { timeoutMs: 15000 });
     return { runs: (d.runs || []).map((r) => this._absRun(r)) };
@@ -282,9 +303,45 @@ class EmergeBridge {
     return { run: this._absRun(d.run) };
   }
 
+  _spaceWithShot(sp) {
+    if (!sp) return sp;
+    return { ...sp, shotUrl: this.baseUrl + '/api/spaces/' + encodeURIComponent(sp.id) + '/screenshot' };
+  }
+
   async aiSpaces() {
     const d = await this._request('/api/spaces', { timeoutMs: 15000 });
-    return { spaces: d.spaces || [] };
+    return { spaces: (d.spaces || []).map((s) => this._spaceWithShot(s)) };
+  }
+
+  async aiSpaceCreate(payload = {}) {
+    const d = await this._request('/api/spaces', { method: 'POST', body: payload, timeoutMs: 30000 });
+    return { space: this._spaceWithShot(d.space) };
+  }
+
+  async aiSpaceInput(payload = {}) {
+    const { id, ...rest } = payload || {};
+    const d = await this._request('/api/spaces/' + encodeURIComponent(id) + '/input', { method: 'POST', body: rest, timeoutMs: 30000 });
+    return { ...d, space: this._spaceWithShot(d.space) };
+  }
+
+  async aiSpaceTakeover(id) {
+    const d = await this._request('/api/spaces/' + encodeURIComponent(id) + '/takeover', { method: 'POST', body: {}, timeoutMs: 15000 });
+    return { ...d, space: this._spaceWithShot(d.space) };
+  }
+
+  async aiSpaceHandback(id, note = '') {
+    const d = await this._request('/api/spaces/' + encodeURIComponent(id) + '/handback', { method: 'POST', body: { note }, timeoutMs: 20000 });
+    return { ...d, space: this._spaceWithShot(d.space) };
+  }
+
+  async aiSpaceActivate(id, label) {
+    const d = await this._request('/api/spaces/' + encodeURIComponent(id) + '/activate', { method: 'POST', body: { label }, timeoutMs: 15000 });
+    return { ok: !!d.ok, space: this._spaceWithShot(d.space) };
+  }
+
+  async aiSpaceClose(id) {
+    const d = await this._request('/api/spaces/' + encodeURIComponent(id), { method: 'DELETE', timeoutMs: 15000 });
+    return { ok: !!d.ok, closed: !!d.closed };
   }
 
   /** AI 模型 / 视觉模型设置变化后：侧车空闲时重启（下次调用自动用新配置拉起）；有任务在跑则不动 */

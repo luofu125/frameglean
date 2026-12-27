@@ -66,11 +66,11 @@
 
 ## 功能一览
 
-按处理对象分为 1 个 AI 自主浏览 + 17 个视频工具 + 4 个内容运营页签（另含「关于」）：
+按处理对象分为 1 个 Agent 工作台 + 17 个视频工具 + 4 个内容运营页签（另含「关于」，共 25 个 `TOOLS`）：
 
 | 分组 | 工具 |
 |---|---|
-| AI | AI 浏览（涌现浏览器侧车 · Spaces / 自主任务现场） |
+| Agent | AI 工作台（涌现浏览器侧车 · ego(lite) 并行空间 / 接管 / 后台静音与完成提示音，默认首页） |
 | 链接 | 链接提取 |
 | 分析 | 媒体信息 |
 | 分析 | MD5 校验 |
@@ -344,39 +344,58 @@ Key 只存主进程的 `config.json`，`ai:config` 只回传打码后的 `keyHin
 
 ### 统一设置（`renderer/settings.js`）
 
-入口：标题栏右上角 `#settingsBtn` 或侧栏底部 `.sidebar-foot` 的「设置」按钮，调用 `openSettings(tab)` 打开 `#setMask` 模态框；支持 `Escape` 关闭。6 个页签（`SET_TABS`）与后端存储一一对应：
+入口：侧栏底部大号「设置」按钮 `#settingsBtnSide`（右上角已改为 `ego(lite)` 切换器 `#egoSwitchBtn`；AI 页内「设置 → AI 模型」链接可调 `openSettings('ai')`），调用 `openSettings(tab)` 打开 `#setMask` 模态框；支持 `Escape` 关闭。7 个页签（`SET_TABS`）与后端存储一一对应：
 
 | 页签 id | 标题 | 覆盖的配置与 IPC | 持久化位置（`%APPDATA%\FrameGlean\config.json`） |
 |---|---|---|---|
 | `general` | 通用 | 语言 `setLanguage('zh'|'en')`、自动更新 `config:set({autoCheckUpdate})`、默认保存位置 `getDirs()` / `pickDir('video'|'sub')` / `openPath` / `setConfig({videoDir|subDir:''})`、关于页跳转 | `language`、`autoCheckUpdate`、`videoDir`、`subDir` |
+| `agent` | Agent 与提示音 | `setConfig({agent})`（主进程 `normAgent` 校验：soundEnabled/sound/volume/onlyBackground/notifyOnError/desktopNotify/startOnAi/maxConcurrent），`window.agentHub.playSound` 试听 | `agent.{soundEnabled,sound,volume,onlyBackground,notifyOnError,desktopNotify,startOnAi,maxConcurrent}` |
 | `ai` | AI 模型 | `aiConfig()` / `aiConfig(patch)`（Key 留空不带 `apiKey` 字段即保留旧值；掩码 `keyHint` 回显；`aiChat({override})` 测试当前表单） | `ai.{baseUrl,model,apiKey,preset}` |
 | `parse` | 链接解析 | `setConfig({customEndpoint})` | `customEndpoint` |
 | `download` | 下载与预览 | `setConfig({download,preview})`（与链接提取页折叠面板共用 `normDownload` / `normPreview`） | `download.{maxThreads,startThreads,chunkKB,autoExpand}`、`preview.channel` |
 | `browser` | 内置浏览器与视觉 | `emergeVision()` 状态检测 + `setConfig({vision})`（`normVision` 规范化 12 个字段） | `vision.*`（映射为侧车 `VISION_*` 环境变量） |
 | `env` | 环境与路径 | `info()` 展示 ffmpeg/ffprobe/yt-dlp 路径、ffmpeg 版本（`app:info` 的 `version`）、appVersion、userData（均可复制）+ 更新 yt-dlp + `wbState()` / `wbPick()` / `wbOpen()` 管理工作台目录 | 工作台目录写 `workbenchDir`；其余为只读诊断 |
 
-**侧车重启时机**：`ai:config` 带 patch 保存、或 `config:set` 含 `vision` 时，主进程调 `EmergeBridge.restartIfIdle()`——先查 `/healthz` 的 `activeRuns` / `queuedRuns`，为 0 才 `stop()`（下次调用由 `ensure()` 用新 env 懒启动），有任务在跑则不动，避免打断正在执行的 AI 任务或采集。
+**侧车重启时机**：`ai:config` 带 patch 保存、`config:set` 含 `vision`、或 `config:set` 的 `agent.maxConcurrent` 发生变化时，主进程调 `EmergeBridge.restartIfIdle()`——先查 `/healthz` 的 `activeRuns` / `queuedRuns`，为 0 才 `stop()`（下次调用由 `ensure()` 用新 env 懒启动），有任务在跑则不动，避免打断正在执行的 AI 任务或采集。提示音开关/音效/音量等纯前端配置**不重启侧车**，保存即由 `agentHub.cfg` 立即消费。注意 `.set-num` 必须用 `#setContent input.set-num` 优先级覆盖全局 `input[type=number]{width:100%}`，否则 flex 行里的数字输入框会撑满并把说明文字挤成单字竖排。
 
-`renderer/index.html` 在 `app.js` 之前引入 `i18n.js`、`settings.js`、`ai.js`（`app.js` 最后加载并提供 `selectTool` / `TOOLS` / `AI_PRESETS` / `wbToast` / `syncDirLabel` / `setLanguage` 等全局函数，供设置与 AI 页在交互时调用）。`selectTool('ai-browser')` 时隐藏 `stage`（预览舞台）与 `workHead`（常规页头），给 `.work` 加 `ai-mode` 整页布局，`renderCustom` 分派 `renderAiBrowser()` 隐藏 `formFoot` 并把 `.ai-root` 渲染进 `#form`；切到其他工具时调用 `aiOnLeave()` 停止轮询定时器但保留 `aiUI` 现场（切回时 `renderAiBrowser` 立即恢复当前视图并重启轮询）。
+`renderer/index.html` 加载顺序：`i18n.js` → `settings.js` → `ai.js` → `ai-space.js` → `app.js` → `agent-hub.js`（`agent-hub.js` 最后加载，`selectTool` / `aiUI` / `openAiSpaceWindow` 等全局函数均已就绪，自启全局监控与 `ego(lite)` 面板绑定）。`selectTool('ai-browser')` 时隐藏 `stage` 与 `workHead`，给 `.work` 加 `ai-mode` 整页布局，`renderCustom` 分派 `renderAiBrowser()` 隐藏 `formFoot` 并把 `.ai-root` 渲染进 `#formPane`；切到其他工具时 `aiOnLeave()` 停轮询并调 `aiSpaceOnLeave()` 停滚轮节流，保留 `aiUI` 现场（切回时恢复当前视图并重启轮询）。
 
-### AI 浏览（`renderer/ai.js` + `emerge.js` AI 桥）
+### AI 工作台、ego(lite) 切换器与后台提示音（`ai.js` / `ai-space.js` / `agent-hub.js`）
 
-形态参考 ego lite 的 **Spaces（任务空间）+ 任务现场（Live view / 步骤轨迹）**，视觉沿用本仓库暗色铜色令牌。
+形态参考 ego lite 的核心思想：**你和 AI 在同一个系统里并行工作**——人在前台用自己的界面（或「我的窗口」），AI 在各自独立 Space 里后台干活；随时能切换窗口、看哪个 Space 有 AI 在跑、接管或停止。
 
 ```
-renderer/ai.js (aiUI: view='spaces'|'new'|'run')
-  → window.api.emergeAi* (preload.js)
-  → main.js IPC：emerge:aiStatus / aiRuns / aiRun / aiCreate / aiCancel / aiResume / aiSpaces
-  → EmergeBridge (emerge.js)：_request() 先 ensure() 懒启动侧车，再 fetch loopback HTTP，把 /artifacts/... 相对 URL 补成 http://127.0.0.1:<port>
-  → emerge-browser/src/index.mjs serve（ELECTRON_RUN_AS_NODE=1，随机端口，仅 127.0.0.1）
-     /healthz、GET|POST /api/runs、GET /api/runs/:id、POST /api/runs/:id/cancel|resume、GET /api/spaces、GET /artifacts/*
+agent-hub.js（常驻全局，不随 selectTool 销毁）
+  ├─ #egoSwitchBtn（右上角 ego(lite)）→ #egoPanel 非模态切换面板（工具台 / 我的窗口 / 各空间缩略图与状态）
+  ├─ #agentPill（非 AI 页的后台任务胶囊 + #agentPillPop 任务列表）与 #agentToasts（右上角完成卡片）
+  └─ 后台监控：window.api.emergeAiMonitor()（侧车未运行只探测健康，不拉起侧车）→ 终态 diff → playSound() / 通知
+
+ai.js (aiUI.view = 'spaces' | 'new' | 'run' | 'space')
+  └─ view='space' 交给 ai-space.js（窗口标签条、实时截图、坐标点击/滚轮/键盘转发、接管与交还）
+
+window.api.emergeAi* (preload.js)
+  → main.js IPC：emerge:aiStatus / aiMonitor / aiRuns / aiRun / aiCreate / aiCancel / aiResume / aiSpaces
+     + emerge:aiSpaceCreate / aiSpaceInput / aiSpaceTakeover / aiSpaceHandback / aiSpaceActivate / aiSpaceClose
+  → EmergeBridge (emerge.js)：_request() 先 ensure() 懒启动侧车，再 fetch loopback HTTP；space 附带 shotUrl
+  → emerge-browser（ELECTRON_RUN_AS_NODE=1，随机端口，仅 127.0.0.1；Chrome 加 --mute-audio）
+     原有 runs/spaces/collect API + 空间控制：
+       POST /api/spaces（人工窗口）、GET|DELETE /api/spaces/:id、GET /api/spaces/:id/screenshot（JPEG）、
+       POST /api/spaces/:id/input（AI 运行时未接管 409；click/dblclick/wheel/type/press/goto/back/forward/reload）、
+       POST /api/spaces/:id/takeover、POST /api/spaces/:id/handback、POST /api/spaces/:id/activate
 ```
 
-要点：
+核心机制要点：
 
-- **模型来源**：侧车进程启动时由 `emerge.js` 注入 `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY`（取自 `config.json` 的 `ai`），`baseUrl` 与 `model` 都有时设 `LLM_PROVIDER=openai`；注入前先清掉从宿主继承的 `LLM_*` 变量。用户在「新建任务」里选 `provider: 'demo'` 则走侧车内置离线演示策略（默认演示站点搜索→详情→取数交付）；选 `'openai'` 时若 `llmConfigured` 为假，前端直接拦截提示去设置。
-- **创建参数**：`emerge:aiCreate` 传 `{ goal, url?, provider: 'openai'|'demo', max_steps: 1..60 }`（对应侧车 `POST /api/runs`）。
-- **轮询（自适应间隔，`aiPollTick`）**：Spaces 视图并行拉 `emergeAiStatus` + `emergeAiRuns` + `emergeAiSpaces`——有运行中/排队任务时 0.9s 一轮，空闲时 1.8s；任务现场视图拉 `emergeAiRun`——`running` 0.6s、`queued` 0.65s、`waiting_user` 1.3s、未加载到 run 0.5s、终态 3s（操作按钮/新建后主动触发 80–150ms 的即时刷新）。`aiPollOnce` 带 `view` / `runId` 过期响应丢弃保护；`aiSpacesSig()` / `aiRunSig()` 签名不变则不重绘动态区 DOM，避免输入框（handoff 备注）丢焦点或被清空。
+- **模型来源与并发**：侧车启动时由 `emerge.js` 注入 `config.json` 的 `ai` → `LLM_*`（`LLM_PROVIDER=openai` 当 `baseUrl` 与 `model` 齐备）与 `agent.maxConcurrent` → `MAX_CONCURRENT_RUNS`（默认 3）。先清宿主 `LLM_*` 变量。`provider='demo'` 走离线演示策略。
+- **创建参数**：`emerge:aiCreate` 传 `{ goal, url?, provider: 'openai'|'demo', max_steps: 1..60, keep_open }`。`keep_open`（侧车默认 `false` 兼容旧测试，FrameGlean 默认勾选传 `true`）使任务完成时只保留当前结果页并设 `ownership='user'`（`tools.mjs` `finish` 的 `keepOpen` 兜底 + `manager._closeSpace` 非 finish 路径的 `effectiveKeep`）。
+- **接管与续跑（不抢鼠标、不破坏工具配对）**：`manager.takeOverSpace` 对运行中的会话设 `userPaused=true` 并 abort 当前模型请求（重试循环检查 `userPaused` 不再重试），`AgentSession._loop` 在每轮开始、LLM 返回后、每个工具执行前检查 `userPaused` → `_enterUserPause()` 转入 `waiting_user`。暂停发生在多工具调用批次中途时，`_fillSkippedTools` 为所有未执行 `tool_call` 补写 `role=tool` 消息（`callIds` 提前统一生成保证 id 一致），因此交还续跑（`releaseSpace` → `resume`，内部调 `space.takeOver()` 恢复原对话）不会触发 OpenAI 的孤立 `tool_calls` 400。
+- **画面输入坐标**：侧车截图固定为视口尺寸（默认 1280×800 JPEG），前端 `.ai-win-viewport` 固定 `aspect-ratio:16/10`（与图像同比例、无 letterbox）+ `max-width` 自适应窗口高度留出下方键盘条；点击坐标按 `(clientX - rect.left) * naturalWidth / rect.width` 映射回原始像素。中文经 `keyboard.insertText` 输入（`type` 动作），英文单字符与 Enter/Tab/方向键等经 `press` 或 `type`。空间侧在 `run.status==='running' && ownership==='agent'` 时拒绝 `/input`（409），前端同时按 `mode`（`ai`/`stopping`/`human-takeover`/`waiting`/`user`）控制交互提示。
+- **后台静音 + 只响一声**：
+  - 静音来源：侧车 `chromium.mjs` 与 `collector.mjs` 启动参数 `--mute-audio`（AI 与采集浏览器都不外放网页声音），任务过程不播任何提示音。
+  - 响铃来源：`main.js` `webPreferences.autoplayPolicy: 'no-user-gesture-required'` 保证后台可自动播放；`agent-hub.js` 用 Web Audio `AudioContext` 解码 `../assets/sounds/<sound>.wav`（`fetch` 走 CSP `connect-src 'self'`，`GainNode` 控音量，`decodeAudioData` 失败回退振荡器合成双音），WAV 由 `build/make-sounds.py` 合成。
+  - 去重：`HUB.initialized` 首次快照把所有已存在终态 run 标记 `notified`（不补响历史）；后续每次快照只对未在 `notified` 的 `succeeded`（或开启 `notifyOnError` 后的 `failed`）处理，**先把 id 加入 `notified` 再异步播放**，`localStorage` 持久化最近 200 个 id。试听走 `preview=true` 分支只增加 `previewCount` 不增加 `soundCount`（便于自动化断言）。
+- **可观测呈现（任务现场 run 视图保留）**：目标常驻顶部、状态徽章、6 项指标、分步骤工具卡片（参数/状态/耗时/返回折叠/错误红块）、原始 JSON 折叠、错误横幅、`waiting_user` 备注续跑。「窗口视图」可跳到 `space` 视图直接接管画面。
+- **轮询（自适应间隔，`aiPollTick`）**：Spaces 视图并行拉 `emergeAiStatus` + `emergeAiRuns` + `emergeAiSpaces`——有运行中/排队任务时 0.9s 一轮，空闲时 1.8s；任务现场视图拉 `emergeAiRun`——`running` 0.6s、`queued` 0.65s、`waiting_user` 1.3s、未加载到 run 0.5s、终态 3s；`space` 窗口视图每 0.85s 跑一次 `aiSpacePoll`（每 2 拍刷一次空间/run 元数据 + 每拍非阻塞预加载新截图后替换 `<img>`，操作后延迟 180ms 立即补一张）。`aiPollOnce` 带 `view` / `runId` 过期响应丢弃保护；`aiSpacesSig()` / `aiRunSig()` 签名不变则不重绘动态区 DOM，避免输入框（handoff 备注）丢焦点或被清空。
 - **画面与截图**：侧车返回的截图 URL（`/artifacts/<runId>/step-XX.png`）由 `EmergeBridge._abs` 转成绝对 loopback 地址，`<img>` 直接加载（CSP `img-src` 已放行 `http://127.0.0.1:*`）；标题栏地址栏文本来自事件里的最近一次 `open_url` / 当前页 URL。
 - **可观测呈现**：目标常驻顶部；状态徽章映射 `queued/running/waiting_user/succeeded/failed/cancelled`；指标含步数、工具调用、模型调用、token、耗时、事件数、截图；步骤卡把 `step_start` / `tool_call` / `tool_result` / `error` 等事件归并为「AI 说明 + 多次工具调用」，失败调用红框并展示错误文本；顶部错误横幅显示 `run.error`；`waiting_user` 时显示 `handoff` 说明与备注输入框，调 `emerge:aiResume({id, note})` 续跑。
 - **落盘位置**：`DATA_DIR = %APPDATA%\FrameGlean\emerge-data`（FrameGlean 侧车统一数据目录），任务记录在 `runs/<runId>/{run.json,events.jsonl,messages.json,artifacts/}`；侧车日志 `%APPDATA%\FrameGlean\emerge-sidecar.log`。
@@ -614,17 +633,21 @@ E:\视频提取\            仓库根（源码 + 成品）
 │   ├── yt-dlp.exe       yt-dlp 2026.12.06（1754 个 extractor）
 │   └── whisper/         whisper-cli.exe + whisper.dll + ggml*.dll
 ├── models/              语音模型 ggml-*.bin（不进 asar）
-├── build/               图标源文件与打包产物（不进安装包）
+├── build/               图标与音效生成脚本（目录不进 asar，但 assets 产物进 asar）
 │   ├── icon.svg         图标设计稿（改这里）
 │   ├── make-icon.js     SVG → 多尺寸 PNG
 │   ├── make-ico.py      PNG → icon.ico
+│   ├── make-sounds.py   原创提示音合成脚本（生成 4 个 WAV 到 assets/sounds/）
 │   └── icon.ico         打包用图标
+├── assets/              随 asar 打包的静态资源（窗口图标 + sounds/*.wav 完成提示音）
 ├── renderer/
-│   ├── index.html       界面骨架（含 #settingsBtn；引入 settings.js / ai.js）
-│   ├── styles.css       深色主题（含 .set-* 统一设置与 .ai-* AI 浏览样式）
-│   ├── app.js           工具定义、FFmpeg 命令构建与工具页分派（selectTool/renderCustom）
-│   ├── settings.js      统一设置弹窗（6 页签：通用 / AI 模型 / 链接解析 / 下载与预览 / 内置浏览器与视觉 / 环境与路径）
-│   ├── ai.js            AI 浏览界面（Spaces 总览 / 新建任务 / 任务现场 / 轮询与步骤归并）
+│   ├── index.html       界面骨架（含右上角 #egoSwitchBtn 与左下大号设置按钮；按序引入各渲染脚本）
+│   ├── styles.css       深色主题（含 .set-* 统一设置、.ai-* 工作台、.ai-win-* 窗口现场、.ego-* 切换器、提示卡片样式）
+│   ├── app.js           工具定义（25 个 TOOLS）、FFmpeg 命令构建、工具页分派与默认首页逻辑
+│   ├── settings.js      统一设置弹窗（7 页签：通用 / Agent 与提示音 / AI 模型 / 链接解析 / 下载与预览 / 内置浏览器与视觉 / 环境与路径）
+│   ├── ai.js            AI 工作台（Spaces 总览 / 新建任务 / 任务现场 / 轮询调度与视图分派）
+│   ├── ai-space.js      窗口现场视图 view='space'（窗口标签条、实时画面输入转发、接管/交还/我的窗口）
+│   ├── agent-hub.js     全局 Agent 中枢（顶部 ego(lite) 切换面板、后台任务胶囊、完成通知卡、完成提示音播放与去重）
 │   └── i18n.js          中英文切换字典、动态正则与 MutationObserver
 ├── 启动.bat
 ├── package.json
@@ -695,4 +718,5 @@ cd _pkg && node pack.js
 - **安装包**：NSIS 安装包见 `_pkg/installer.nsi`（产出 `FrameGlean-<ver>-windows-amd64-setup.exe`，支持应用内自动更新）；快捷方式文件名自 2026-12-27 起为 `FrameGlean.lnk`（桌面/开始菜单），开始菜单文件夹与应用显示名仍为「拾帧 FrameGlean」。
 - **内置浏览器采集依赖本机环境**：需要系统 Chrome 或 Edge（侧车用 `playwright-core` 驱动，不随包浏览器）；本地视觉模型与 llama-server 路径需按本机修改 `resources/emerge-browser/.env` 或「设置 → 内置浏览器与视觉」，否则只做 DOM 抽取。
 - **AI 浏览默认无窗口（headless）**：遇到 `handoff` 可在界面补充说明后点继续；纯滑块拖动/扫码等必须在浏览器窗口里人工操作的验证在无头模式下无法直接代操作（登录态可由爆款库采集的持久化 Profile 流程处理）。真实模型需自行在「设置 → AI 模型」配置兼容 `tools` 的 OpenAI 兼容接口；未配置时用离线演示策略。侧车自带 Docker 部署文件，但本机未安装 Docker，镜像未在本机构建验证。
-- **AI 浏览自动化测试**：侧车仓库内 `npm run test:frameglean-ai`（设置 6 页签 + 保存目录 + 英文残留 + 离线演示全流程）与 `npm run test:frameglean-ai-err`（模型不可达 → 失败横幅与错误步骤）；加 `FG_PACKAGED=1` 默认测安装版，`FG_EXE=<路径>` 指定绿色版 exe。测试通过 `FRAMEGLEAN_USER_DATA` 隔离配置，不污染真实用户数据。
+- **AI 自动化测试**：侧车仓库内 `npm run test:spaces`（空间输入转发与严格配对接管/交还 HTTP E2E）、`npm run test:agent-e2e`（Agent 优先首页 / `ego(lite)` 切换器 / 提示音选择与只响一声 / 后台并行不抢界面 / 接管人工输入续跑全流程 E2E）、`npm run test:frameglean-ai`（设置页签 + 保存目录 + 英文残留 + 离线演示全流程）与 `npm run test:frameglean-ai-err`（模型不可达 → 失败横幅与错误步骤）。FrameGlean UI 测试加 `FG_PACKAGED=1` 默认测安装版，`FG_EXE=<路径>` 指定绿色版 exe。测试通过 `FRAMEGLEAN_USER_DATA` 隔离配置，不污染真实用户数据。
+- **侧车副本同步坑**：开发版 FrameGlean 默认加载 `E:\视频提取\emerge-browser`（`sync-emerge.js` 同步副本），改了侧车源码后**必须先跑 `node _pkg/sync-emerge.js`**（或跑 `pack.js`）再跑开发版 FrameGlean，否则开发版仍在用旧侧车逻辑。

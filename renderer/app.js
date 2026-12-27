@@ -102,10 +102,10 @@ const TOOLS = [
   /* ---------------- AI ---------------- */
   {
     id: 'ai-browser',
-    name: 'AI 浏览',
-    group: 'AI',
+    name: 'AI 工作台',
+    group: 'Agent',
     icon: 'globe',
-    desc: '面向 AI 自主使用的内置浏览器：给目标，AI 自己打开网页、操作并交付',
+    desc: '给 AI 下达目标，它在独立空间并行干活；你操作你的，随时切换窗口或接管',
     fields: [],
     custom: true,
   },
@@ -740,11 +740,13 @@ const TOOLS = [
 ];
 
 // 内容工作台放最前：它是日常入口，视频工具是它上游的取材环节
-const GROUPS = ['AI', '内容', '链接', '分析', '提取', '转换', '画面', '时间', '关于'];
+const GROUPS = ['Agent', '内容', '链接', '分析', '提取', '转换', '画面', '时间', '关于'];
 
 /* ==================================================================
  * 状态
  * ================================================================== */
+let cliToolOverride = false;
+
 const state = {
   files: [],
   info: null,
@@ -812,11 +814,13 @@ function boot() {
   window.api.onModelProgress(onModelProgress);
   window.api.onWbRefresh(onWbRefresh);
   window.api.onWbAuto(onWbAuto);
-  window.api.onOpenFile((p) => loadFiles([p]));
+  window.api.onOpenFile((p) => { cliToolOverride = true; loadFiles([p]); });
   window.api.onSelectTool((id) => {
+    cliToolOverride = true;
     if (TOOLS.some((t) => t.id === id)) selectTool(id);
   });
   window.api.onPrefillUrl((u) => {
+    cliToolOverride = true;
     state.urlInput = u;
     if (state.tool !== 'url-extract') selectTool('url-extract');
     else renderForm();
@@ -825,6 +829,7 @@ function boot() {
   window.api.onPrefillOut((p) => { state.urlOut = p; });
 
   window.api.onAutorun(() => {
+    cliToolOverride = true;
     if (state.tool === 'url-extract') doParseUrl().then(() => {
       if (state.urlOut && state.urlResult) downloadResolved();
     });
@@ -838,11 +843,13 @@ async function init() {
   const info = await window.api.info();
   state.appInfo = info;
   // 界面语言：config.json 的 language（'zh' | 'en'），默认中文
+  let cfgAgent = null;
   try {
     const cfg = await window.api.getConfig();
     if (window.i18n) window.i18n.setLang(cfg && cfg.language === 'en' ? 'en' : 'zh');
     if (cfg && cfg.download) state.av.download = { ...state.av.download, ...cfg.download };
     if (cfg && cfg.preview) state.av.preview = { ...state.av.preview, ...cfg.preview };
+    if (cfg && cfg.agent) cfgAgent = cfg.agent;
   } catch (_) { /* 读不到就默认中文 */ }
   // ffmpeg 路径与版本已从标题栏/侧栏移除，统一收进「设置 → 环境与路径」
   // 标题栏版本胶囊跟随 app 版本（package.json）
@@ -850,8 +857,9 @@ async function init() {
   if (verPill && info.appVersion) verPill.textContent = 'v' + info.appVersion;
 
   renderNav();
-  // --tool=xxx（主进程 did-finish-load 下发）可能已经先切过工具，别被默认的 info 覆盖回去
-  if (state.tool === 'info') selectTool('info');
+  // Agent 优先：默认首页为 AI 工作台；若指定了 --tool / --url / 拖入文件 / autorun 则不覆盖
+  const startOnAi = !cliToolOverride && state.tool === 'info' && (!cfgAgent || cfgAgent.startOnAi !== false);
+  selectTool(startOnAi ? 'ai-browser' : (state.tool !== 'info' ? state.tool : 'info'));
   renderOutPath();
 
   // 底部保存位置行的「更改」按钮只挂一次
@@ -3115,6 +3123,8 @@ async function loadFiles(paths) {
   renderForm();
   updateRegionLayer();
   updateRunBtn();
+  // 默认首页是 AI 工作台时，用户显式载入媒体文件应切到媒体工具页以便操作与预览（后台 AI 不受影响）
+  if (state.tool === 'ai-browser') selectTool('info');
 }
 
 function renderMeta(i) {

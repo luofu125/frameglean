@@ -55,6 +55,9 @@ function getEmerge() {
       getAi: () => {
         try { return readConfig().ai || {}; } catch (_) { return {}; }
       },
+      getAgent: () => {
+        try { return readConfig().agent || {}; } catch (_) { return {}; }
+      },
       log: (line) => {
         try {
           if (/失败|错误|超时|Error|error|退出/.test(line)) console.log('[emerge] ' + line);
@@ -262,6 +265,8 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
+      // 后台 AI 完成提示音需要在无用户点击时也允许自动播放（桌面媒体软件惯例）
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
 
@@ -1242,6 +1247,11 @@ ipcMain.handle('emerge:aiStatus', async () => {
   } catch (e) { return { ok: false, error: e.message || String(e) }; }
 });
 
+ipcMain.handle('emerge:aiMonitor', async () => {
+  try { return { ok: true, ...(await getEmerge().aiMonitor()) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
 ipcMain.handle('emerge:aiRuns', async () => {
   try { return { ok: true, ...(await getEmerge().aiRuns()) }; }
   catch (e) { return { ok: false, error: e.message || String(e) }; }
@@ -1269,6 +1279,36 @@ ipcMain.handle('emerge:aiResume', async (_e, { id, note } = {}) => {
 
 ipcMain.handle('emerge:aiSpaces', async () => {
   try { return { ok: true, ...(await getEmerge().aiSpaces()) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaceCreate', async (_e, payload = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiSpaceCreate(payload || {})) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaceInput', async (_e, payload = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiSpaceInput(payload || {})) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaceTakeover', async (_e, { id } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiSpaceTakeover(id)) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaceHandback', async (_e, { id, note } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiSpaceHandback(id, note || '')) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaceActivate', async (_e, { id, label } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiSpaceActivate(id, label)) }; }
+  catch (e) { return { ok: false, error: e.message || String(e) }; }
+});
+
+ipcMain.handle('emerge:aiSpaceClose', async (_e, { id } = {}) => {
+  try { return { ok: true, ...(await getEmerge().aiSpaceClose(id)) }; }
   catch (e) { return { ok: false, error: e.message || String(e) }; }
 });
 
@@ -1729,6 +1769,21 @@ const clampInt = (n, lo, hi, dflt) => {
 };
 const PREVIEW_CHANNELS = ['auto', 'merge', 'dual', 'proxy'];
 
+const AGENT_SOUNDS = ['chime', 'bell', 'marimba', 'arcade'];
+function normAgent(raw) {
+  const a = raw && typeof raw === 'object' ? raw : {};
+  return {
+    soundEnabled: a.soundEnabled !== false,
+    sound: AGENT_SOUNDS.includes(a.sound) ? a.sound : 'chime',
+    volume: clampInt(a.volume, 0, 100, 80),
+    onlyBackground: !!a.onlyBackground,
+    notifyOnError: !!a.notifyOnError,
+    desktopNotify: !!a.desktopNotify,
+    startOnAi: a.startOnAi !== false,
+    maxConcurrent: clampInt(a.maxConcurrent, 1, 6, 3),
+  };
+}
+
 function normDownload(raw) {
   const d = raw && typeof raw === 'object' ? raw : {};
   const maxThreads = clampInt(d.maxThreads, 1, 32, 16);
@@ -1781,20 +1836,23 @@ ipcMain.handle('config:get', async () => {
     download: normDownload(c.download),
     preview: normPreview(c.preview),
     vision: normVision(c.vision),
+    agent: normAgent(c.agent),
   };
 });
 
 ipcMain.handle('config:set', async (_e, patch) => {
   const prev = readConfig();
+  const prevAgentConc = normAgent(prev.agent).maxConcurrent;
   const p = patch && typeof patch === 'object' ? patch : {};
   const c = { ...prev, ...p };
   if ('download' in p) c.download = normDownload({ ...(prev.download || {}), ...(p.download || {}) });
   if ('preview' in p) c.preview = normPreview({ ...(prev.preview || {}), ...(p.preview || {}) });
   if ('vision' in p) c.vision = normVision({ ...(prev.vision || {}), ...(p.vision || {}) });
+  if ('agent' in p) c.agent = normAgent({ ...(prev.agent || {}), ...(p.agent || {}) });
   const ok = writeConfig(c);
   setCustomEndpoint(c.customEndpoint || '');
-  // 视觉模型配置变更：内置浏览器侧车空闲时重启，下次调用自动用新配置拉起
-  if (ok && 'vision' in p) {
+  // 视觉模型或并发数变更：内置浏览器侧车空闲时重启；音量/提示音开关等纯前端设置不重启侧车、不打断后台任务
+  if (ok && ('vision' in p || ('agent' in p && normAgent(c.agent).maxConcurrent !== prevAgentConc))) {
     try { await getEmerge().restartIfIdle(); } catch (_) {}
   }
   return {
@@ -1805,6 +1863,7 @@ ipcMain.handle('config:set', async (_e, patch) => {
     download: normDownload(c.download),
     preview: normPreview(c.preview),
     vision: normVision(c.vision),
+    agent: normAgent(c.agent),
   };
 });
 

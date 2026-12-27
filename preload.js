@@ -116,12 +116,19 @@ contextBridge.exposeInMainWorld('api', {
 
   /* AI 浏览（涌现浏览器侧车 · Spaces / 任务 / 事件流） */
   emergeAiStatus: () => ipcRenderer.invoke('emerge:aiStatus'),
+  emergeAiMonitor: () => ipcRenderer.invoke('emerge:aiMonitor'),
   emergeAiRuns: () => ipcRenderer.invoke('emerge:aiRuns'),
   emergeAiRun: (payload) => ipcRenderer.invoke('emerge:aiRun', payload),
   emergeAiCreate: (payload) => ipcRenderer.invoke('emerge:aiCreate', payload),
   emergeAiCancel: (payload) => ipcRenderer.invoke('emerge:aiCancel', payload),
   emergeAiResume: (payload) => ipcRenderer.invoke('emerge:aiResume', payload),
   emergeAiSpaces: () => ipcRenderer.invoke('emerge:aiSpaces'),
+  emergeAiSpaceCreate: (payload) => ipcRenderer.invoke('emerge:aiSpaceCreate', payload),
+  emergeAiSpaceInput: (payload) => ipcRenderer.invoke('emerge:aiSpaceInput', payload),
+  emergeAiSpaceTakeover: (payload) => ipcRenderer.invoke('emerge:aiSpaceTakeover', payload),
+  emergeAiSpaceHandback: (payload) => ipcRenderer.invoke('emerge:aiSpaceHandback', payload),
+  emergeAiSpaceActivate: (payload) => ipcRenderer.invoke('emerge:aiSpaceActivate', payload),
+  emergeAiSpaceClose: (payload) => ipcRenderer.invoke('emerge:aiSpaceClose', payload),
 
   /* 应用更新 */
   updaterCheck: () => ipcRenderer.invoke('updater:check'),

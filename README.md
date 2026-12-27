@@ -22,8 +22,9 @@
 ## 功能
 
 - **17 个视频工具**：媒体信息、MD5 校验、提取音频 / 帧 / 封面、压缩、格式转换、GIF、裁剪、旋转镜像、去水印、添加文字、画中画、剪辑、变速、配乐混音。
-- **AI 浏览（Windows，2026-12-27 新增）**：左侧栏「AI → AI 浏览」，形态参考 [ego lite](https://github.com/citrolabs/ego-lite) 的 Spaces 与任务现场。给一个目标，AI 在独立 Space 的无窗口内置浏览器里自主打开网页、点击、填写并交付结果；原生暗色铜色界面实时展示 **当前目标、状态徽章、浏览器画面与截图、分步骤工具调用、指标、最终结果与错误横幅**，支持取消、`handoff` 人工补充说明后续跑、「再跑一次」。未配置模型时可用离线演示策略零配置跑通。
-- **统一设置（Windows）**：标题栏右上角或侧栏底部「设置」集中所有可修改项（6 个页签：通用、AI 模型、链接解析、下载与预览、内置浏览器与视觉、环境与路径）。ffmpeg 路径与版本信息从标题栏隐藏并移入「环境与路径」。
+- **Agent 优先工作台（Windows，2026-12-27）**：默认首页即「AI 工作台」（左侧栏「Agent」分组），形态参考 [ego lite](https://github.com/citrolabs/ego-lite) 的人机并行 Spaces：你正常用爆款库、链接提取、转码等工具（或在自己的浏览器窗口里浏览），AI 在各自独立 Space 里后台并行干活，**不抢鼠标、不切你页面、全程无声**。右上角 **`ego(lite)`** 按钮是窗口/空间切换器，随时切换「我的窗口」与各 AI 空间；进入窗口视图还能直接**接管画面**（AI 安全暂停，你在截图上直接点击/输入）再**交还 AI** 原空间续跑。
+- **完成提示音（BitComet 下载完成风格）**：后台 AI 干活全程静音（浏览器强制 `--mute-audio`），**完成时只响一声**（4 种原创合成音效：BitComet 经典双音 / 水晶单铃 / 柔和木琴 / 轻快三音），弹非模态完成卡片可一键查看结果；设置里可选声音、点选试听、调音量、开关与 Windows 通知。
+- **统一设置（Windows）**：左侧栏底部大号「设置」集中所有可修改项（7 个页签：通用、Agent 与提示音、AI 模型、链接解析、下载与预览、内置浏览器与视觉、环境与路径）。ffmpeg 路径与版本信息从标题栏隐藏并移入「环境与路径」。
 - **链接提取**：粘贴分享文案自动识别链接，支持 B 站、抖音等平台；解析后可在窗口内直接预览，下载走多线程分段。
 - **文案提取**：内置 whisper.cpp 离线语音识别，输出带时间轴的字幕，支持双语对照与模型在线下载。
 - **内容工作台**：爆款库、素材管理看板、对标账号、数据复盘；数据落在本地 `state.json` 与 Markdown 镜像。
@@ -60,15 +61,16 @@
 
 **下载与预览**：链接提取页的「下载与预览设置」或「设置 → 下载与预览」可调 **最大下载线程数（1–32）**、起始线程、分片大小（自动 / 256KB–8MB）、慢速自动扩容与预览通道。预览默认「自动」：分离的音视频优先用**本地合流**（浏览器 MSE 把两条流转进同一个 `<video>`，音画天然同步，不启 ffmpeg）；拖到未缓冲区间自动切到**双流从属同步**（音频严格跟随视频）；单文件/HLS 走直连代理或本地转封装。
 
-**统一设置**：标题栏右上角或侧栏底部点「设置」：
+**统一设置**：左侧栏底部点「设置」（右上角已改为 `ego(lite)` 窗口切换器）：
 - **通用**：语言、自动检查更新、视频/字幕默认保存目录（更改/打开/恢复默认）、关于与免责声明。
-- **AI 模型**：AI 浏览与爆款库「一键拆解」共用的 OpenAI 兼容接口（预设：智谱 GLM-4.7-Flash、DeepSeek、硅基流动、Ollama 本地）；Key 留空表示不改，支持测试连通。
+- **Agent 与提示音**：完成后响一声开关、4 种音效选择/试听、音量、仅后台响、失败也响、Windows 通知、并行任务数 1–6、启动默认进 AI 工作台。
+- **AI 模型**：AI 任务与爆款库「一键拆解」共用的 OpenAI 兼容接口（预设：智谱 GLM-4.7-Flash、DeepSeek、硅基流动、Ollama 本地）；Key 留空表示不改，支持测试连通。
 - **链接解析**：自定义解析服务兜底地址。
 - **下载与预览**：下载线程 1–32、分片、自动扩容、预览通道。
 - **内置浏览器与视觉**：本地视觉模型接口、`llama-server` 与 `.gguf` / `mmproj` 路径、GPU 层数、上下文长度、自动拉起等；保存后内置浏览器侧车空闲自动重启生效。
 - **环境与路径**：ffmpeg / ffprobe / yt-dlp 路径与状态、ffmpeg 版本、更新 yt-dlp、内容工作台目录。
 
-**AI 浏览**：左侧栏「AI → AI 浏览」→「新建任务」填目标（可选起始链接与最大步骤）→ 选「AI 模型」（需先在设置里配好接口）或「离线演示策略」（无需 Key）→ 开始执行。任务页顶部是常驻目标与状态，左侧是实时截图与指标，右侧是按步骤排列的工具调用详情；失败时顶部横幅与对应步骤给出具体错误；遇到 `handoff` 可在横幅里补充说明后点「继续执行」。运行数据保存在 `%APPDATA%\FrameGlean\emerge-data\`。
+**AI 工作台与 ego(lite) 窗口**：默认首页就是「AI 工作台」→「新建任务」填目标（可选起始链接、最大步骤；默认勾选完成后保留结果窗口供你接手）→ 选「AI 模型」或「离线演示策略」→ 开始执行后你可以立刻切回其他工具干活，AI 在后台跑。右上角 `ego(lite)` 随时弹出窗口/空间切换面板；在「窗口视图」里点「我接管」AI 会暂停当前步骤不抢鼠标，你在截图上直接点击、滚轮、输入中文（下方输入框回车发送），再点「交还 AI 继续干」即可。任务页顶部是常驻目标与状态，左侧是实时截图与指标，右侧是分步骤工具调用详情与错误横幅。运行数据保存在 `%APPDATA%\FrameGlean\emerge-data\`。
 
 更完整的说明见应用目录内的 `使用说明.txt`，开发与实现细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
@@ -93,7 +95,7 @@ makensis installer.nsi           # 生成安装包（需要 NSIS 3）
 
 `bin/`（ffmpeg、ffprobe、yt-dlp、whisper.cpp）与 `models/`（语音模型）不进版本库，构建前需按 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 的目录结构放好。
 
-内置浏览器侧车是独立 Node 项目（默认从 `E:\涌现\项目\涌现浏览器` 同步，可用 `EMERGE_SRC` 指定），同时支撑「爆款库内置采集」与「AI 浏览」；`_pkg/pack.js` 会先运行 `_pkg/sync-emerge.js` 把它复制到 `emerge-browser/` 并作为 `extraResource` 打进 `resources/emerge-browser`；只有 `playwright-core` 随包，浏览器用系统 Chrome/Edge。侧车测试目录还带有 FrameGlean 联动测试（如 `npm run test:frameglean-ai`、`npm run test:frameglean-ai-err`，`FG_PACKAGED=1` 测安装版）。
+内置浏览器侧车是独立 Node 项目（默认从 `E:\涌现\项目\涌现浏览器` 同步，可用 `EMERGE_SRC` 指定），同时支撑「爆款库内置采集」与「AI 工作台 / ego(lite) 空间」；`_pkg/pack.js` 会先运行 `_pkg/sync-emerge.js` 把它复制到 `emerge-browser/` 并作为 `extraResource` 打进 `resources/emerge-browser`；只有 `playwright-core` 随包，浏览器用系统 Chrome/Edge。侧车测试目录还带有 FrameGlean 联动测试（如 `npm run test:frameglean-ai`、`npm run test:frameglean-ai-err`、`npm run test:spaces`、`npm run test:agent-e2e`；后三个 UI 测试支持 `FG_PACKAGED=1` 测安装版、`FG_EXE` 指定绿色版）。提示音 WAV 由 `python build/make-sounds.py` 生成到 `assets/sounds/`。
 
 ### Android
 
