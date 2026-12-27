@@ -50,3 +50,4 @@ desktop.ini
 
 # 涌现浏览器侧车（由 _pkg/sync-emerge.js 从源目录同步，不进库）
 emerge-browser/
+_pkg/backup-*/

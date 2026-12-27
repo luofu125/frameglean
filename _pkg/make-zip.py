@@ -3,15 +3,30 @@
 只收成品目录、使用说明和图标；源码、_pkg、_test、bin/models、node_modules 不进包。
 已经量化过的模型压不动，用 STORED 跳过，省一大截时间。
 .lnk 是绝对路径的快捷方式，换机器就失效，不放进包里。
+
+用法：python make-zip.py [输出zip路径]
+不传参数时输出到环境变量 FG_RELEASE_DIR（默认 E:\\涌现\\发布）下的 FrameGlean-<package.json版本>-windows-amd64-portable.zip。
 """
 
+import json
+import os
 import sys
 import time
 import zipfile
 from pathlib import Path
 
 SRC = Path(r"E:\视频提取")
-OUT = Path(r"E:\涌现\发布\FrameGlean-2.2.0-windows-amd64-portable.zip")
+DEFAULT_OUT_DIR = Path(r"E:\涌现\发布")
+
+
+def resolve_out() -> Path:
+    """命令行参数优先；否则用 FG_RELEASE_DIR 目录 + package.json 版本号拼默认文件名。"""
+    if len(sys.argv) > 1:
+        return Path(sys.argv[1]).resolve()
+    out_dir = Path(os.environ.get("FG_RELEASE_DIR") or str(DEFAULT_OUT_DIR))
+    version = json.loads((SRC / "package.json").read_text(encoding="utf-8")).get("version", "0.0.0")
+    return out_dir / f"FrameGlean-{version}-windows-amd64-portable.zip"
+
 
 # 发布内容白名单（相对 SRC）
 INCLUDE = ("FrameGlean", "使用说明.txt", "图标.png")
@@ -20,9 +35,11 @@ STORE_SUFFIX = {".bin"}
 
 
 def main() -> int:
+    OUT = resolve_out()
     if not SRC.is_dir():
         print("源目录不存在:", SRC)
         return 1
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     if OUT.exists():
         OUT.unlink()
 
