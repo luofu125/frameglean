@@ -1,5 +1,42 @@
 # Changelog
 
+## v2.2.1（2026-12-27）— 内置采集与 Agent 工作台正式发版 + 侧车封层与契约护栏
+
+这是 v2.2.0 之后 Windows 端的**首个正式新版本**。它汇总了 2026-12-27 已在本地完成但未发新版的维护更新（内置浏览器采集侧车、远程预览三通道与下载线程设置、统一设置、AI 工作台与 Agent 优先形态、ego(lite) 窗口切换与接管、完成提示音），并完成侧车桥分层解耦、打包配置解耦与真实链路回归验证。Android 端仍为独立迭代的 `v2.3.0` 预发布 / 后续版本，本版不含 Android APK。
+
+### 汇总自 12-27 本地维护更新（相对已发布的 v2.2.0）
+
+- **内置浏览器采集**：链接提取「存入爆款库」与爆款库详情自动拉起内置采集侧车（系统 Chrome/Edge 无头 + 持久 Profile + 本地视觉模型读图），回填作者/赞/评/藏/转/文案（只补空值，不覆盖手填）；登录弹窗先自动点 × 关闭，关不掉再展示放大二维码扫码。
+- **远程预览与下载设置**：默认「本地合流」（MSE 双轨同挂一个 `<video>`，单时钟音画同步）→ 拖到未缓冲区间切「双流从属同步」→ 单文件/HLS「直连代理」；下载线程 1–32、起始线程、分片大小与慢速自动扩容可调。
+- **AI 工作台（Agent 优先）与统一设置**：默认首页 AI 工作台，右上角 `ego(lite)` 空间切换器，支持人工接管截图点击/中文输入并交还原空间续跑、保留结果窗口、后台并行静音与 4 种原创完成提示音（只响一声）；左侧栏底部 15px 大号「设置」含 7 个页签；标题栏 ffmpeg 路径移入「环境与路径」；打包安装包侧车 `.env` 自动去除打包机视觉模型绝对路径。
+
+### 本轮架构解耦与加固（分层封层）
+
+- **侧车桥门面分层**：`emerge.js` 改为纯组合门面（保留全部 19 个业务方法、可观测属性、`restartIfIdle` 与 `stop`）；进程定位/拉起/防双开/健康检查/进程树清理在 `src/bridge/emerge-process.js`（`SidecarProcess`），HTTP 契约、路径编码、相对地址转绝对地址在 `src/bridge/emerge-client.js`（`EmergeApiClient`），宿主→侧车环境变量映射在 `src/bridge/emerge-env.js`。
+- **纯函数配置归一化**：`normAgent` / `normDownload` / `normPreview` / `normVision` / `downloadOptsFromConfig` 抽离到 `src/config/normalize.js`（不依赖 Electron / fs / 子进程），`main.js` 统一引用。
+- **HTTP 传输与页面对象解耦（侧车侧）**：涌现浏览器空间用例收拢到侧车 `src/application/space-control.mjs` 与共享 `src/errors.mjs`（`HttpError` 由 `manager.mjs` 兼容重导出），HTTP 路由层只解析参数与写响应。
+
+### 本轮修复的问题
+
+- **视觉配置保存丢字段**：`normVision` 原先丢弃 `extraArgs`（`VISION_EXTRA_ARGS`）、`cacheType`（`VISION_CACHE_TYPE`）、`threads`（`VISION_THREADS`），导致 `config:set` 往返后这三项被清空；现已补齐并与 `VISION_ENV_MAP` 键集合一一对应（`threads` 夹取 0–256 整数，`extraArgs`/`cacheType` 空字符串不注入）。
+- **`MUTE_AUDIO` 环境变量空挂**：宿主桥固定注入 `MUTE_AUDIO=1`，但侧车 `config.mjs` 原先未读取该变量（仅靠硬编码 `--mute-audio`）。现侧车新增 `config.muteAudio`（默认 `true` 保持原行为），Chromium 与采集启动参数按 `muteAudio` 决定是否附加 `--mute-audio`，环境契约真正生效。
+- **并发数非整数穿透**：`MAX_CONCURRENT_RUNS` 对小数（如 `2.7`）原先不做取整直接传 `'2.7'`，现四舍五入为整数并夹取 1–6（非法/0 回退 3 的原有语义不变）。
+- **侧车镜像只覆盖不清理**：旧 `sync-emerge.js` 不删除源仓已移除的文件，可能在 `emerge-browser/` 残留已废弃模块。现在同步会精准清理镜像 `src/`、`public/` 中的陈旧文件与空目录，并在同步后做 SHA-256 全量校验（失败即报错，不带着漂移镜像继续跑或打包）。
+- **测试脚本吞失败退出码**：侧车 `test-host/frameglean-login-ui.mjs` 原先在 `finally` 无条件 `process.exit(0)`，断言失败也返回成功；现失败返回非零退出码，并验证关闭宿主后本地 llama-server 进程已退出。
+
+### 测试、打包与发布护栏
+
+- **镜像一致性守卫**：新增 `npm run verify:emerge`（`_pkg/verify-emerge.js`），并挂到 `npm test` 的 `pretest` 钩子；`pack.js` 打包前强制同步并校验镜像一致。
+- **契约与导出护栏测试**：新增 preload↔main IPC 通道双向一致性与 19 个 `emerge:*` 白名单快照、`window.api` 键快照、`EmergeBridge` 门面 19 方法委托与属性面、`VISION_ENV_MAP`/`buildSidecarEnv` ↔ 侧车 `config.mjs` 环境键消费契约、镜像同步/哈希/`pack.js` `.env` 清洗测试，以及拉起真实侧车子进程的实时契约测试（覆盖 AI/空间/采集响应信封、400/404 状态透传、截图 PNG 落盘、`stop()` 进程树退出）。
+- **打包脚本收敛**：`npm run dist` 改为直接执行 `node _pkg/pack.js`（原先调根目录未安装的 `electron-packager` CLI 且写死 `--app-version=2.2.0`，不同步侧车也不清洗 `.env`）。`pack.js` 的 `appVersion` 统一读取 `package.json` 的 `version`（`make-zip.py` 与 `installer.nsi` 同步到 v2.2.1）；`pack.js` 支持被 `require` 而不执行副作用（导出 `main` / `sanitizePackagedVisionEnv` 供测试），并排除 `test/` 目录进 asar；`_pkg/make-zip.py` 支持可选输出路径参数或 `FG_RELEASE_DIR` 环境变量（默认输出 `E:\涌现\发布\FrameGlean-<package.json版本>-windows-amd64-portable.zip`）。
+- **Robolectric 路径可配置**：`android/app/build.gradle.kts` 支持 `-ProbolectricDir` > 环境变量 `ROBOLECTRIC_DIR` > 原默认路径（不改变 Windows 运行时行为）。
+
+### 验证口径
+
+- 侧车：`npm test` 33/33、`test:e2e` 11/11、`test:spaces` 2/2、`test:collect`（真实本地视觉模型）通过。
+- FrameGlean：`npm test`（含 `pretest` 镜像守卫 + 26 个单测/契约/实时侧车测试）全绿；开发版宿主采集回填、扫码登录、AI 工作台、错误横幅、人机接管/并行/提示音 E2E 全部通过。
+- 发布物：Windows `setup.exe`（NSIS）与 `portable.zip` 输出为 `2.2.1` 新文件名，配套 `FrameGlean-2.2.1-SHA256SUMS`。本版未自动推送 GitHub、未替换任何已发布 Release 资产。
+
 ## 2026-12-27 — Agent 优先重构：ego(lite) 窗口切换、人机并行接管与 BitComet 风格完成提示音
 
 ### 新增

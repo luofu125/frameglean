@@ -1,15 +1,18 @@
 {
   "name": "frameglean",
   "productName": "FrameGlean",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "拾帧 FrameGlean · Windows 桌面版",
   "author": "小拙",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
+    "pretest": "npm run verify:emerge",
+    "test": "node --test \"test/unit/*.test.js\"",
+    "verify:emerge": "node _pkg/verify-emerge.js",
     "icon": "electron build/make-icon.js && python build/make-ico.py",
-    "dist": "electron-packager . \"FrameGlean\" --platform=win32 --arch=x64 --icon=build/icon.ico --out=dist --overwrite --asar --app-version=2.2.0 --ignore=\"^/_test\" --ignore=\"^/_pkg\" --ignore=\"^/build\" --ignore=\"^/dist\" --ignore=\"^/FrameGlean\" --ignore=\"^/视频提取 Studio\" --ignore=\"^/使用说明\" --ignore=\"^/图标\""
+    "dist": "node _pkg/pack.js"
   },
   "devDependencies": {
     "electron": "^45.6.2"

@@ -85,17 +85,24 @@ npm install
 npm start
 ```
 
-打包：
+测试与镜像守卫：
 
 ```bash
-cd _pkg && node pack.js          # 产出 dist/FrameGlean-win32-x64/
-python make-zip.py               # 生成免安装 zip
-makensis installer.nsi           # 生成安装包（需要 NSIS 3）
+npm run verify:emerge   # 校验 emerge-browser/ 镜像与侧车源仓 SHA-256 一致、无陈旧多余文件
+npm test                # pretest 自动跑 verify:emerge，再跑单测 + 契约测试 + 实时侧车契约测试
 ```
 
-`bin/`（ffmpeg、ffprobe、yt-dlp、whisper.cpp）与 `models/`（语音模型）不进版本库，构建前需按 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 的目录结构放好。
+打包（应用版本号统一以根目录 `package.json` 的 `version` 为准）：
 
-内置浏览器侧车是独立 Node 项目（默认从 `E:\涌现\项目\涌现浏览器` 同步，可用 `EMERGE_SRC` 指定），同时支撑「爆款库内置采集」与「AI 工作台 / ego(lite) 空间」；`_pkg/pack.js` 会先运行 `_pkg/sync-emerge.js` 把它复制到 `emerge-browser/` 并作为 `extraResource` 打进 `resources/emerge-browser`；只有 `playwright-core` 随包，浏览器用系统 Chrome/Edge。侧车测试目录还带有 FrameGlean 联动测试（如 `npm run test:frameglean-ai`、`npm run test:frameglean-ai-err`、`npm run test:spaces`、`npm run test:agent-e2e`；后三个 UI 测试支持 `FG_PACKAGED=1` 测安装版、`FG_EXE` 指定绿色版）。提示音 WAV 由 `python build/make-sounds.py` 生成到 `assets/sounds/`。
+```bash
+npm run dist                          # = node _pkg/pack.js：同步并校验侧车 → 产出 dist/FrameGlean-win32-x64/，清洗包内 .env
+python _pkg/make-zip.py               # 生成免安装 zip 到 E:\涌现\发布（或指定参数 / FG_RELEASE_DIR；也可 cd _pkg 执行）
+makensis _pkg/installer.nsi           # 生成 NSIS 安装包（需在 _pkg 目录内执行 makensis installer.nsi，保证相对路径 ..\FrameGlean\* 正确；需要 NSIS 3）
+```
+
+`bin/`（ffmpeg、ffprobe、yt-dlp、whisper.cpp）与 `models/`（语音模型）不进版本库，构建前需按 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 的目录结构放好。发版前请同步 `_pkg/installer.nsi` 的 `APP_VERSION` 与 `VIProductVersion`，并用新文件名输出、不覆盖已发布的 Release 资产。
+
+内置浏览器侧车是独立 Node 项目（默认从 `E:\涌现\项目\涌现浏览器` 同步，可用 `EMERGE_SRC` 指定），同时支撑「爆款库内置采集」与「AI 工作台 / ego(lite) 空间」；`_pkg/pack.js` 会先运行 `_pkg/sync-emerge.js` 把它同步到 `emerge-browser/`（含清理陈旧文件与 SHA-256 校验）并作为 `extraResource` 打进 `resources/emerge-browser`；只有 `playwright-core` 随包，浏览器用系统 Chrome/Edge。改了侧车 `src/` 后务必先执行 `node _pkg/sync-emerge.js` 再运行开发版或测试。宿主侧架构分层与测试细节见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。侧车测试目录还带有 FrameGlean 联动测试（如 `npm run test:frameglean-ai`、`npm run test:frameglean-ai-err`、`npm run test:spaces`、`npm run test:agent-e2e`；后三个 UI 测试支持 `FG_PACKAGED=1` 测安装版、`FG_EXE` 指定绿色版）。提示音 WAV 由 `python build/make-sounds.py` 生成到 `assets/sounds/`。
 
 ### Android
 

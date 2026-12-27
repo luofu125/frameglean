@@ -15,6 +15,7 @@ const ytdlp = require('./ytdlp');
 const wb = require('./workbench');
 const { Updater } = require('./updater');
 const { EmergeBridge } = require('./emerge');
+const { normAgent, normDownload, normPreview, normVision, downloadOptsFromConfig } = require('./src/config/normalize');
 
 // 测试/多开隔离：显式指定独立用户数据目录（不影响正常启动）
 if (process.env.FRAMEGLEAN_USER_DATA) {
@@ -1761,70 +1762,8 @@ function writeConfig(c) {
   } catch (_) { return false; }
 }
 
-/* 下载 / 预览设置：统一校验并夹取范围（前端/配置文件传错值也不会越界） */
-const clampInt = (n, lo, hi, dflt) => {
-  const v = Number(n);
-  if (!Number.isFinite(v)) return dflt;
-  return Math.max(lo, Math.min(hi, Math.round(v)));
-};
-const PREVIEW_CHANNELS = ['auto', 'merge', 'dual', 'proxy'];
-
-const AGENT_SOUNDS = ['chime', 'bell', 'marimba', 'arcade'];
-function normAgent(raw) {
-  const a = raw && typeof raw === 'object' ? raw : {};
-  return {
-    soundEnabled: a.soundEnabled !== false,
-    sound: AGENT_SOUNDS.includes(a.sound) ? a.sound : 'chime',
-    volume: clampInt(a.volume, 0, 100, 80),
-    onlyBackground: !!a.onlyBackground,
-    notifyOnError: !!a.notifyOnError,
-    desktopNotify: !!a.desktopNotify,
-    startOnAi: a.startOnAi !== false,
-    maxConcurrent: clampInt(a.maxConcurrent, 1, 6, 3),
-  };
-}
-
-function normDownload(raw) {
-  const d = raw && typeof raw === 'object' ? raw : {};
-  const maxThreads = clampInt(d.maxThreads, 1, 32, 16);
-  const startThreads = Math.min(maxThreads, clampInt(d.startThreads, 1, 32, 6));
-  const chunkKB = clampInt(d.chunkKB, 0, 8192, 0);
-  const validChunk = chunkKB === 0 || chunkKB >= 64 ? chunkKB : 0;
-  return { maxThreads, startThreads, chunkKB: validChunk, autoExpand: d.autoExpand !== false };
-}
-
-function normPreview(raw) {
-  const p = raw && typeof raw === 'object' ? raw : {};
-  return { channel: PREVIEW_CHANNELS.includes(p.channel) ? p.channel : 'auto' };
-}
-
-/* 内置浏览器与视觉模型设置（写入 config.json 的 vision；emerge 侧车通过 env 消费） */
-function normVision(raw) {
-  const v = raw && typeof raw === 'object' ? raw : {};
-  const str = (x, max) => String(x == null ? '' : x).trim().slice(0, max);
-  return {
-    baseUrl: str(v.baseUrl, 500),
-    model: str(v.model, 120),
-    apiKey: str(v.apiKey, 500),
-    server: str(v.server, 500),
-    modelPath: str(v.modelPath, 500),
-    mmprojPath: str(v.mmprojPath, 500),
-    port: clampInt(v.port, 1, 65535, 8081),
-    gpuLayers: clampInt(v.gpuLayers, 0, 999, 99),
-    ctxSize: clampInt(v.ctxSize, 256, 262144, 8192),
-    timeoutMs: clampInt(v.timeoutMs, 5000, 600000, 120000),
-    autostart: v.autostart !== false,
-  };
-}
-
 function downloadOpts() {
-  const d = normDownload(readConfig().download);
-  return {
-    threads: d.startThreads,
-    maxThreads: d.maxThreads,
-    chunkBytes: d.chunkKB > 0 ? d.chunkKB * 1024 : 0,
-    autoExpand: d.autoExpand,
-  };
+  return downloadOptsFromConfig(readConfig());
 }
 
 ipcMain.handle('config:get', async () => {

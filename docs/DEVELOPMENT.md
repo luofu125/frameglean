@@ -624,8 +624,16 @@ E:\视频提取\            仓库根（源码 + 成品）
 ├── workbench.js         内容工作台：state.json 读写、Markdown 镜像、提示词、统计
 ├── asr_worker.py        whisper 子进程（逐段打印，父进程据此算进度）
 ├── preload.js           contextBridge 安全桥（含 emerge* 采集桥与 emergeAi* 浏览桥）
-├── emerge.js            涌现浏览器侧车桥：懒启动侧车（emerge-browser/src/index.mjs serve）、采集转发与回填留证 + AI 任务/空间代理与 restartIfIdle
-├── emerge-browser/      采集侧车同步副本（不进库；源在 E:\涌现\项目\涌现浏览器，_pkg/sync-emerge.js 生成）
+├── emerge.js            侧车门面（Facade）：只组合 supervisor + api，保留 19 个业务方法与 restartIfIdle/stop，不直接 spawn/发 HTTP
+├── src/
+│   ├── bridge/
+│   │   ├── emerge-process.js   进程监督者 SidecarProcess：定位目录、随机 loopback 端口拉起、健康检查、防双开等待、taskkill 进程树清理
+│   │   ├── emerge-client.js    HTTP 契约 EmergeApiClient：19 个方法的路径/参数/超时、错误状态透传、shotUrl/screenshot/url 绝对化、saveScreenshot
+│   │   └── emerge-env.js       纯函数环境契约 buildSidecarEnv 与 resolveSidecarDir（VISION_ENV_MAP、HOST_LLM_KEYS 清理、MUTE_AUDIO、并发夹取）
+│   └── config/
+│       └── normalize.js        纯函数配置归一化（normAgent / normDownload / normPreview / normVision / downloadOptsFromConfig，无 Electron/fs 依赖）
+├── test/unit/           Node 内置 test 单测、架构断言、契约快照与实时侧车契约测试（npm test 自动先跑 verify:emerge）
+├── emerge-browser/      采集侧车同步镜像（不进库、禁止直接改；源在 E:\涌现\项目\涌现浏览器，_pkg/sync-emerge.js 生成）
 ├── assets/              运行时图标（窗口/任务栏）
 ├── bin/                 随包二进制（不进 asar，走 extraResource）
 │   ├── ffmpeg.exe       ffmpeg 6.1.1 essentials（static）
@@ -651,7 +659,7 @@ E:\视频提取\            仓库根（源码 + 成品）
 │   └── i18n.js          中英文切换字典、动态正则与 MutationObserver
 ├── 启动.bat
 ├── package.json
-├── _pkg/                打包脚本（pack.js / make-zip.py）
+├── _pkg/                打包与守卫脚本（pack.js / sync-emerge.js / verify-emerge.js / make-zip.py / installer.nsi）
 ├── _test/               自检脚本与截图（不进安装包）
 ├── FrameGlean/     打包成品（不进版本库）
 ├── 使用说明.txt
@@ -659,6 +667,29 @@ E:\视频提取\            仓库根（源码 + 成品）
 ```
 
 工具全部定义在 `renderer/app.js` 的 `TOOLS` 数组里，每个工具只需声明字段与 `build()` 返回的 ffmpeg 参数，新增一个功能通常不超过 30 行。
+
+### 侧车桥分层与契约护栏（v2.2.1）
+
+1. **依赖方向**：`main.js` → `emerge.js`（门面）→ `src/bridge/emerge-process.js`（进程监督）与 `src/bridge/emerge-client.js`（HTTP 契约）；
+   `emerge-process.js` → `emerge-env.js`（纯环境映射）；`main.js` 与 `emerge-env`/`contracts` 测试 → `src/config/normalize.js`（纯配置规则）。
+   - `emerge-client.js` 禁止 `child_process` / Electron / `emerge-process`；`emerge-process.js` 不理解 `/api/runs`、`/api/spaces` 等业务路径、不依赖 Electron；`emerge.js` 不直接 `require('child_process')` / `net` / `electron`。以上由 `test/unit/architecture.test.js` 静态断言守住。
+   - 跨进程边界不变：宿主不 import 侧车源码，只通过 `ELECTRON_RUN_AS_NODE=1` 拉起 `emerge-browser/src/index.mjs serve`（绑定 `127.0.0.1` 随机端口），经 loopback HTTP + 环境变量交互；`preload.js` 的 19 个 `emerge:*` IPC 与 `window.api` 键集合保持不变。
+2. **配置归一化与视觉/静音契约**：
+   - `config:set` 对 `download` / `preview` / `vision` / `agent` 做「先合并 prev 再 `norm*`」；`normVision` 字段集合与 `emerge-env.js` 的 `VISION_ENV_MAP` 键集合**严格一一对应**（含 `extraArgs`、`cacheType`、`threads`），防止往返丢字段。
+   - `MUTE_AUDIO` 默认 `'1'`；侧车 `config.muteAudio`（默认 `true`）控制 Chromium 与采集 `--mute-audio` 启动参数。后台并行数 `MAX_CONCURRENT_RUNS` 为 1–6 的整数字符串。
+3. **镜像与打包守卫**：
+   - 源仓 `E:\涌现\项目\涌现浏览器`（可用 `EMERGE_SRC` 指定）→ `node _pkg/sync-emerge.js` → 镜像 `emerge-browser/`（同步 `src/`、`public/`、`package*.json`、`.env` 与 `node_modules/playwright-core`，清理 `src`/`public` 陈旧文件与空目录，结束后 SHA-256 全量核对）。
+   - `npm test` 的 `pretest` 与 `npm run dist`（`pack.js`）都会先校验/同步镜像一致性；`verifyEmerge` 报 `missing` / `mismatched` / `extra` 时拒绝通过。
+   - 打包产物里的 `resources/emerge-browser/.env` 由 `pack.js` 的 `sanitizePackagedVisionEnv` 移除 `VISION_LLAMA_SERVER` / `VISION_MODEL_PATH` / `VISION_MMPROJ_PATH` 三个打包机路径键（开发镜像 `.env` 不动）。换机用户在「设置 → 内置浏览器与视觉」填写后写入 `config.json` 的 `vision` 段，经 `buildSidecarEnv` 注入的环境变量优先级高于侧车 `.env`（`loadDotEnv` 不覆盖已存在 env）。
+   - 侧车 `loadDotEnv` 只加载 `.env` 中宿主未显式设置的环境变量：因此若 `config.json` 未配置 `vision`（`getVision` 返回 `{}`），开发运行会回退读取镜像 `.env` 的 `VISION_*`（含本机视觉模型路径）；测试若要禁止模型自启，应在测试 `config.json` 的 `vision` 或 `buildSidecarEnv` 入参中显式传 `autostart: false`（输出 `VISION_AUTOSTART='false'`）。
+4. **测试与宿主 E2E**：
+   - `npm test`：`test/unit/` 下的架构、归一化、桥客户端、环境契约、门面/IPC/`window.api` 快照、镜像守卫与 `pack.js` `.env` 清洗测试，以及 `sidecar-live-contract.test.js`（真实拉起镜像侧车子进程，用离线 `demo` 策略和临时 HTTP 夹具验证全部响应信封、400/404 透传、截图落盘与 `stop()` 进程退出；全程随机 loopback 端口、`vision.autostart=false`）。
+   - 侧车宿主联动脚本位于 `E:\涌现\项目\涌现浏览器\test-host\`（`npm run test:frameglean`、`test:frameglean-login`、`test:frameglean-ai`、`test:frameglean-ai-err`、`test:agent-e2e`）。这些脚本均用 `FRAMEGLEAN_USER_DATA` 隔离用户数据：
+     - 跑截图类脚本建议设 `FG_SHOTS=<临时目录>`（否则 `ai-ui` / `ai-err` / `agent-e2e` 默认覆盖侧车 `docs/assets/` 下截图）。
+     - 测打包/绿色版可执行文件：设 `FG_EXE=<FrameGlean.exe 绝对路径>`、`FG_PACKAGED=1`（`ai-ui` / `ai-err` / `agent-e2e` 支持 `FG_EXE` 直接指定任意 exe，包括 `dist\FrameGlean-win32-x64\FrameGlean.exe`）；采集集成脚本 `test:frameglean` 用 `FRAMEGLEAN_EXE=<exe>` + `FRAMEGLEAN_CWD=<exe目录>` + `FRAMEGLEAN_TEST_PACKAGED=1`。
+     - `test:frameglean` 与 `test:frameglean-login` 会加载侧车 `.env` 的本地视觉模型配置（启动本机 llama-server），并在断言中验证关闭宿主后 `127.0.0.1:8081` 的 llama-server 随之退出。
+
+
 
 ### 图标
 
