@@ -751,3 +751,17 @@ cd _pkg && node pack.js
 - **AI 浏览默认无窗口（headless）**：遇到 `handoff` 可在界面补充说明后点继续；纯滑块拖动/扫码等必须在浏览器窗口里人工操作的验证在无头模式下无法直接代操作（登录态可由爆款库采集的持久化 Profile 流程处理）。真实模型需自行在「设置 → AI 模型」配置兼容 `tools` 的 OpenAI 兼容接口；未配置时用离线演示策略。侧车自带 Docker 部署文件，但本机未安装 Docker，镜像未在本机构建验证。
 - **AI 自动化测试**：侧车仓库内 `npm run test:spaces`（空间输入转发与严格配对接管/交还 HTTP E2E）、`npm run test:agent-e2e`（Agent 优先首页 / `ego(lite)` 切换器 / 提示音选择与只响一声 / 后台并行不抢界面 / 接管人工输入续跑全流程 E2E）、`npm run test:frameglean-ai`（设置页签 + 保存目录 + 英文残留 + 离线演示全流程）与 `npm run test:frameglean-ai-err`（模型不可达 → 失败横幅与错误步骤）。FrameGlean UI 测试加 `FG_PACKAGED=1` 默认测安装版，`FG_EXE=<路径>` 指定绿色版 exe。测试通过 `FRAMEGLEAN_USER_DATA` 隔离配置，不污染真实用户数据。
 - **侧车副本同步坑**：开发版 FrameGlean 默认加载 `E:\视频提取\emerge-browser`（`sync-emerge.js` 同步副本），改了侧车源码后**必须先跑 `node _pkg/sync-emerge.js`**（或跑 `pack.js`）再跑开发版 FrameGlean，否则开发版仍在用旧侧车逻辑。
+
+
+---
+
+## Android 架构与测试（v2.4.0）
+
+- **工程与许可**：`android/`（Kotlin + Jetpack Compose Material3，包名 `com.luofu125.frameglean`，minSdk 26 / targetSdk 35，ffmpeg-kit 16KB full-gpl + whisper.cpp JNI `libframeglean_asr.so`），包名内所有代码均为本仓自研（未合入旧 originax 包代码），随仓库以 GPL-3.0 + 署名发布。
+- **分层边界**（沿用桌面「纯规则不碰 UI/IO，传输与用例解耦」原则）：
+  - **纯领域/纯函数层**（可直接在 JVM 单测）：`MediaPlan`（ffmpeg 参数与命名）、`AppSettings.kt` 中的 `normDownloadSettings` / `PreviewChannels` / `cleanAiKey`、`AiClient.parseFive` / `extractBalanced`、`LinkResolver.parseGenericHtml` / `parseCustomBody` / `percentDecode`、`HorizonRadar` 的 XML（SAX 防 XXE）/ JSON / HTML 解析、`dedupe` / `interleave` 与简报拼装、`PreviewSyncPolicy`、`AgentRunner`（循环、状态机、JSON 动作解析、安全 URL 拦截与历史裁剪，`PageDriver` 和 `LlmCaller` 均通过接口注入）、`Updates.pickBestApkRelease` / `parseSha256FromSums`。
+  - **传输与平台适配层**：`LinkTransport`（默认 `OkHttpLinkTransport`，测试可注入假实现）、`Transfer`（OkHttp Range 分片并发 + FileChannel 位置写 + 3 次重试与扩容）、`Engine`（ffmpeg-kit 封装含 `remuxHls`）、`WebViewPageDriver`（主线程 `evaluateJavascript` 驱动 WebView、原生 value setter 输入兼容前端框架、绘制 JPEG 截图）、`Updates`（GitHub API 查询与 `SHA256SUMS` 校验下载、`FileProvider` 安装意图）。
+  - **存储与界面层**：`AppSettings`（普通设置存 `app_settings`，AI Key 单独存 `ai_local_only`，清单 `allowBackup="false"` 防云备份外泄）、`Workbench`（`state.json` + Markdown 单向镜像，与桌面结构一致）、`RadarStore`（`filesDir/radar/yyyy-MM-dd.md`）。Compose 界面为 `FrameGleanApp`（抽屉 + NavHost，首页 `HomeScreen` 固定 4 页签），新页面 `AgentScreen`（会话挂在 `MainViewModel.agent` 跨页存活）、`RadarScreen`、`SettingsScreen`（各设置分区也可内嵌复用）。
+- **单元测试**：统一用 `source E://涌现//工具//frameglean-android//env.sh` 后的 `fgtest` 执行（当前 **76 个**）。测试全部离线可重复：HTTP 测试用 `MockWebServer`，平台存储用 Robolectric `SharedPreferences`。
+  - `HorizonRadarTest.live_four_source_fetch_smoke_when_enabled` 默认直接返回（不依赖外网稳定性）；要跑真实四源联网验证可执行 `FG_LIVE_NET=1 fgtest --tests "*HorizonRadarTest.live_four_source_fetch_smoke_when_enabled"`。
+- **构建与签名**：`fgbuild assembleRelease` 输出 `app/build/outputs/apk/release/app-release.apk`；keystore 与 `keystore.properties` 只在本地（已 `.gitignore`），不得入库。当前 v2.4.0 与已发布 v2.3.0 使用同一证书（SHA-256 指纹前缀 `fedf2d79`），支持覆盖安装。

@@ -27,6 +27,10 @@ enum class Tool(val id: String, @StringRes val title: Int, @StringRes val group:
     Material("wb-material", R.string.material, R.string.studio),
     Accounts("wb-bench", R.string.accounts, R.string.studio),
     Review("wb-review", R.string.review, R.string.studio),
+    // v2.4.0 新增手机端能力（首页仍保持 4 页签，入口放抽屉分组，符合 DEC-05）
+    Agent("ai-workbench", R.string.tool_agent, R.string.group_ai),
+    Radar("horizon-radar", R.string.tool_radar, R.string.group_ai),
+    Settings("app-settings", R.string.tool_settings, R.string.about),
     About("about", R.string.about, R.string.about);
 
     val needsSecond get() = this == Pip || this == Mix
@@ -42,27 +46,57 @@ private fun choice(key: String, label: Int, values: String, vararg labels: Int):
 private val position = choice("pos", R.string.position, "br bl tr tl center", R.string.br, R.string.bl, R.string.tr, R.string.tl, R.string.center)
 private val image = choice("fmt", R.string.format, "JPG PNG")
 private val start = Field("start", R.string.start, "0")
-private val rect = listOf(Field("x", R.string.x, "10"), Field("y", R.string.y, "10"), Field("w", R.string.width, "96"), Field("h", R.string.height, "48"))
+private val rect = listOf(
+    Field("x", R.string.x, "10"), Field("y", R.string.y, "10"),
+    Field("w", R.string.width, "96"), Field("h", R.string.height, "48"),
+)
 private val bitRate = choice("bitrate", R.string.bitrate, "192k 128k 256k 320k")
 private val copy = choice("copy", R.string.encoding, "encode copy", R.string.reencode, R.string.copy_stream)
+private val textPosition = choice("pos", R.string.position, "bl tl tc tr bc br", R.string.bl, R.string.tl, R.string.tc, R.string.tr, R.string.bc, R.string.br)
+private val pipPosition = choice("pos", R.string.position, "br tl tr bl c", R.string.br, R.string.tl, R.string.tr, R.string.bl, R.string.center)
+
 fun Tool.fields(v: Map<String, String>) = when (this) {
-    Tool.Audio -> listOfNotNull(choice("fmt", R.string.format, "MP3 M4A WAV FLAC MKA", R.string.mp3, R.string.m4a, R.string.wav, R.string.flac, R.string.mka),
-        bitRate.takeIf { (v["fmt"] ?: "MP3") in listOf("MP3", "M4A") })
+    Tool.Audio -> listOfNotNull(
+        choice("fmt", R.string.format, "MP3 M4A WAV FLAC copy", R.string.mp3, R.string.m4a, R.string.wav, R.string.flac, R.string.copy_stream),
+        bitRate.takeIf { (v["fmt"] ?: "MP3") in listOf("MP3", "M4A") },
+    )
     Tool.Cover -> listOf(start, image)
-    Tool.Frames -> listOf(choice("mode", R.string.method, "interval count at", R.string.by_interval, R.string.by_count, R.string.at_time),
-        when (v["mode"]) { "count" -> Field("count", R.string.count, "10"); "at" -> start; else -> Field("interval", R.string.interval, "1") }, image)
-    Tool.Compress -> listOf(choice("codec", R.string.codec, "H.264 H.265"), Field("crf", R.string.quality, "23"),
-        choice("height", R.string.resolution, "keep 1080p 720p 480p 360p", R.string.original), choice("ab", R.string.bitrate, "128k 96k 192k"))
-    Tool.Convert -> listOfNotNull(choice("fmt", R.string.format, "MP4 MKV MOV WebM AVI MP3"), copy.takeIf { (v["fmt"] ?: "MP4") in listOf("MP4", "MOV", "MKV") })
+    Tool.Frames -> listOf(
+        choice("mode", R.string.method, "interval count at", R.string.by_interval, R.string.by_count, R.string.at_time),
+        when (v["mode"]) {
+            "count" -> Field("count", R.string.count, "10")
+            "at" -> Field("at", R.string.at_time_point, "0")
+            else -> Field("interval", R.string.interval, "1")
+        },
+        image,
+    ).plus(if ((v["fmt"] ?: "JPG") == "JPG") listOf(Field("quality", R.string.jpg_quality, "2")) else emptyList())
+    Tool.Compress -> listOf(
+        choice("preset", R.string.preset, "medium high low", R.string.preset_medium, R.string.preset_high, R.string.preset_low),
+        choice("codec", R.string.codec, "H.264 H.265"),
+        Field("crf", R.string.quality, "23"),
+        choice("height", R.string.resolution, "keep 1080p 720p 480p 360p", R.string.original, 0, 0, 0, 0),
+        choice("ab", R.string.bitrate, "128k 96k 192k"),
+    )
+    Tool.Convert -> listOfNotNull(
+        choice("fmt", R.string.format, "MP4 MKV MOV WebM AVI MP3"),
+        copy.takeIf { (v["fmt"] ?: "MP4") in listOf("MP4", "MOV", "MKV") },
+    )
     Tool.Gif -> listOf(start, Field("duration", R.string.duration, "3"), choice("fps", R.string.fps, "12 8 15 20"), choice("width", R.string.width, "480 320 640 720"))
-    Tool.Crop -> listOf(choice("ratio", R.string.ratio, "1:1 16:9 9:16 4:3 3:4 custom", 0, 0, 0, 0, 0, R.string.custom)) + if (v["ratio"] == "custom") rect else emptyList()
-    Tool.Rotate -> listOf(choice("rotation", R.string.rotation, "90° 180° 270° 0°"), choice("flip", R.string.flip, "off h v", R.string.off, R.string.horizontal, R.string.vertical))
+    Tool.Crop -> listOf(choice("ratio", R.string.ratio, "1:1 16:9 9:16 4:3 3:4 custom", 0, 0, 0, 0, 0, R.string.custom)) +
+        if ((v["ratio"] ?: "1:1") == "custom") listOf(
+            Field("x", R.string.x, "0"), Field("y", R.string.y, "0"),
+            Field("w", R.string.width, "1080"), Field("h", R.string.height, "1080"),
+        ) else emptyList()
+    Tool.Rotate -> listOf(choice("rotation", R.string.rotation, "0° 90° 180° 270°", R.string.no_rotate, R.string.deg_90, R.string.deg_180, R.string.deg_270), choice("flip", R.string.flip, "off h v", R.string.off, R.string.horizontal, R.string.vertical))
     Tool.Delogo -> rect
-    Tool.Text -> listOf(Field("text", R.string.caption, ""), Field("size", R.string.size, "36"), position)
-    Tool.Pip -> listOf(position, Field("scale", R.string.scale, "30"))
+    Tool.Text -> listOf(Field("text", R.string.caption, ""), Field("size", R.string.size, "36"), textPosition)
+    Tool.Pip -> listOf(pipPosition, Field("scale", R.string.scale, "30"))
     Tool.Trim -> listOf(start, Field("end", R.string.end, ""), copy)
-    Tool.Speed -> listOf(choice("speed", R.string.speed, "1.5 0.25 0.5 0.75 1.25 2 3 4"))
-    Tool.Mix -> listOf(choice("mode", R.string.method, "mix replace", R.string.mix_tracks, R.string.replace), Field("gain", R.string.gain, "60"))
+    Tool.Speed -> listOf(Field("speed", R.string.speed, "2", listOf("0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4")))
+    Tool.Mix -> listOf(
+        choice("mode", R.string.method, "mix replace", R.string.mix_tracks, R.string.replace),
+        Field("gain", R.string.gain, "60"),
+    ).plus(if ((v["mode"] ?: "mix") == "mix") listOf(Field("oriVol", R.string.ori_vol, "100")) else emptyList())
     Tool.Subtitle -> listOf(choice("lang", R.string.language, "auto zh en", R.string.auto, R.string.chinese, R.string.english))
     else -> emptyList()
 }

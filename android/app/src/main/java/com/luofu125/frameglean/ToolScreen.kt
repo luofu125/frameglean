@@ -82,6 +82,9 @@ fun Tool.descRes(): Int = when (this) {
     Tool.Accounts -> R.string.desc_accounts
     Tool.Review -> R.string.desc_review
     Tool.About -> R.string.desc_about
+    Tool.Agent -> R.string.desc_agent
+    Tool.Radar -> R.string.desc_radar
+    Tool.Settings -> R.string.desc_settings
 }
 
 @Composable

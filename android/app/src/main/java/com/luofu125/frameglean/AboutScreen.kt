@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,39 +40,6 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-object Updates {
-    private const val REPO = "luofu125/frameglean"
-
-    fun latestTag(): String {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .build()
-        val req = Request.Builder()
-            .url("https://api.github.com/repos/$REPO/releases/latest")
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "FrameGlean-Android")
-            .build()
-        client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
-            val body = r.body?.string().orEmpty()
-            return JSONObject(body).optString("tag_name").removePrefix("v")
-        }
-    }
-
-    fun isNewer(latest: String, current: String): Boolean {
-        fun parts(s: String) = s.removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
-        val a = parts(latest)
-        val b = parts(current)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
-        }
-        return false
-    }
-}
-
 @Composable
 fun AboutScreen(vm: MainViewModel) {
     val ctx = LocalContext.current
@@ -79,7 +47,10 @@ fun AboutScreen(vm: MainViewModel) {
     val isZh = LocalConfiguration.current.locales[0].language.startsWith("zh")
     var checking by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
-    var newer by remember { mutableStateOf<String?>(null) }
+    var newerRel by remember { mutableStateOf<ApkRelease?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var dlProgress by remember { mutableStateOf(0f) }
+    var readyFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val disclaimer = remember(isZh) {
         runCatching {
@@ -112,14 +83,16 @@ fun AboutScreen(vm: MainViewModel) {
                 onClick = {
                     checking = true
                     msg = null
-                    newer = null
+                    newerRel = null
                     scope.launch {
-                        val r = runCatching { withContext(Dispatchers.IO) { Updates.latestTag() } }
+                        val r = runCatching { withContext(Dispatchers.IO) { Updates.findAndroidRelease() } }
                         checking = false
-                        r.onSuccess { tag ->
-                            if (Updates.isNewer(tag, BuildConfig.VERSION_NAME)) {
-                                newer = tag
-                                msg = ctx.getString(R.string.update_found, tag)
+                        r.onSuccess { rel ->
+                            if (rel == null) {
+                                msg = ctx.getString(R.string.no_apk_release_found)
+                            } else if (Updates.isNewer(rel.version, BuildConfig.VERSION_NAME)) {
+                                newerRel = rel
+                                msg = ctx.getString(R.string.update_found, rel.tag)
                             } else {
                                 msg = ctx.getString(R.string.up_to_date, BuildConfig.VERSION_NAME)
                             }
@@ -128,17 +101,59 @@ fun AboutScreen(vm: MainViewModel) {
                         }
                     }
                 },
-                enabled = !checking,
+                enabled = !checking && !downloading,
             ) {
                 Text(stringResource(if (checking) R.string.checking else R.string.check_update))
             }
+
+            fun startDownload(rel: ApkRelease) {
+                downloading = true
+                dlProgress = 0f
+                msg = null
+                scope.launch {
+                    try {
+                        val f = withContext(Dispatchers.IO) {
+                            Updates.downloadAndVerify(rel, java.io.File(ctx.cacheDir, "updates")) { p ->
+                                onMain { dlProgress = p }
+                            }
+                        }
+                        readyFile = f
+                        downloading = false
+                        val launched = Updates.installApk(ctx, f)
+                        msg = ctx.getString(if (launched) R.string.install_prompt_shown else R.string.allow_install_permission)
+                    } catch (e: Exception) {
+                        downloading = false
+                        msg = ctx.getString(R.string.download_failed) + ": " + (e.message ?: "")
+                    }
+                }
+            }
+
+            newerRel?.let { rel ->
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { startDownload(rel) }, enabled = !downloading) {
+                        Text(stringResource(R.string.download_and_install))
+                    }
+                    TextButton(onClick = {
+                        Saver.openUrl(ctx, rel.pageUrl.ifBlank { "https://github.com/luofu125/frameglean/releases" })
+                    }) { Text(stringResource(R.string.open_release)) }
+                }
+            }
+            readyFile?.let { f ->
+                if (!downloading) {
+                    TextButton(onClick = {
+                        val launched = runCatching { Updates.installApk(ctx, f) }.getOrDefault(false)
+                        msg = ctx.getString(if (launched) R.string.install_prompt_shown else R.string.allow_install_permission)
+                    }) { Text(stringResource(R.string.reinstall_apk)) }
+                }
+            }
+            if (downloading) {
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.downloading, (dlProgress * 100).toInt()), style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(progress = { dlProgress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
             msg?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            }
-            newer?.let {
-                TextButton(onClick = {
-                    Saver.openUrl(ctx, "https://github.com/luofu125/frameglean/releases/latest")
-                }) { Text(stringResource(R.string.open_release)) }
             }
         }
 

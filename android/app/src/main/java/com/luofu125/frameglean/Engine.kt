@@ -98,6 +98,9 @@ object Engine {
     }
 
     suspend fun run(plan: Plan, duration: Double, onProgress: (Float) -> Unit): RunOutcome =
+        runArgs(plan.args, duration, onProgress)
+
+    suspend fun runArgs(args: List<String>, duration: Double, onProgress: (Float) -> Unit): RunOutcome =
         suspendCancellableCoroutine { cont ->
             val complete = FFmpegSessionCompleteCallback { session ->
                 val rc = session.returnCode
@@ -112,9 +115,32 @@ object Engine {
                     onMain { onProgress(p) }
                 }
             }
-            val session = FFmpegKit.executeWithArgumentsAsync(plan.args.toTypedArray(), complete, null, stats)
+            val session = FFmpegKit.executeWithArgumentsAsync(args.toTypedArray(), complete, null, stats)
             cont.invokeOnCancellation { runCatching { FFmpegKit.cancel(session.sessionId) } }
         }
+
+    /**
+     * HLS（m3u8）→ 本地 MP4（与桌面 main.js hlsToFile 同参数：-c copy 不转码 + faststart + 网络容错）。
+     */
+    suspend fun remuxHls(
+        url: String,
+        headers: Map<String, String>,
+        outFile: File,
+        duration: Double = 0.0,
+        onProgress: (Float) -> Unit,
+    ): RunOutcome {
+        val args = ArrayList(listOf("-hide_banner", "-nostdin", "-y", "-loglevel", "error"))
+        headers["User-Agent"]?.takeIf { it.isNotBlank() }?.let { args += listOf("-user_agent", it) }
+        val extra = ArrayList<String>()
+        headers["Referer"]?.takeIf { it.isNotBlank() }?.let { extra.add("Referer: $it") }
+        headers.filterKeys { it !in setOf("User-Agent", "Referer") }.forEach { (k, v) -> extra.add("$k: $v") }
+        if (extra.isNotEmpty()) args += listOf("-headers", extra.joinToString("\r\n") + "\r\n")
+        if (url.startsWith("http", true)) {
+            args += listOf("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5")
+        }
+        args += listOf("-i", url, "-c", "copy", "-movflags", "+faststart", outFile.absolutePath)
+        return runArgs(args, duration, onProgress)
+    }
 
     fun cancelAll() {
         runCatching { FFmpegKit.cancel() }

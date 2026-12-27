@@ -38,4 +38,15 @@ object Speech {
     fun srt(list: List<Seg>): String = list.mapIndexed { i, s ->
         "${i + 1}\n${ts(s.start)} --> ${ts(s.end)}\n${s.text.trim()}\n"
     }.joinToString("\n")
+
+    /** 与桌面 asr.js toPlainText(segments, trans) 完全一致的时间轴文本（可选译文作为第三行）。 */
+    fun toPlainText(list: List<Seg>, trans: List<String>? = null): String {
+        if (list.isEmpty()) return ""
+        return list.mapIndexed { i, s ->
+            val head = "【${ts(s.start)} - ${ts(s.end)}】"
+            val body = s.text.trim()
+            val en = trans?.getOrNull(i)?.trim().orEmpty()
+            if (en.isNotEmpty()) "$head\n$body\n$en" else "$head\n$body"
+        }.joinToString("\n\n") + "\n"
+    }
 }

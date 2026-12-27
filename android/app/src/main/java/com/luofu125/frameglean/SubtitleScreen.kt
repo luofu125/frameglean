@@ -53,6 +53,8 @@ fun SubtitleScreen(vm: MainViewModel) {
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var segments by remember { mutableStateOf<List<Speech.Seg>>(emptyList()) }
+    var translated by remember { mutableStateOf<List<String>?>(null) }
+    var transBusy by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.load(uri)
@@ -96,6 +98,7 @@ fun SubtitleScreen(vm: MainViewModel) {
             error = null
             message = null
             segments = emptyList()
+            translated = null
             val dir = File(ctx.cacheDir, "out/${System.currentTimeMillis()}").also { it.mkdirs() }
             val p = try {
                 plan(Tool.Subtitle, m.file, null, dir, m.probe, mapOf("lang" to lang))
@@ -238,17 +241,50 @@ fun SubtitleScreen(vm: MainViewModel) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(Modifier.height(4.dp))
-                    Row {
+                    val baseName = vm.media?.name?.substringBeforeLast('.')?.ifBlank { null } ?: "subtitle"
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = { copyText(Speech.plain(segments)) }) { Text(stringResource(R.string.copy)) }
-                        TextButton(onClick = { export("subtitle.srt", Speech.srt(segments)) }) { Text(stringResource(R.string.export_srt)) }
-                        TextButton(onClick = { export("subtitle.txt", Speech.plain(segments)) }) { Text(stringResource(R.string.export_txt)) }
+                        TextButton(onClick = { copyText(Speech.toPlainText(segments, translated)) }) { Text(stringResource(R.string.copy_timestamps)) }
+                        TextButton(onClick = { export("$baseName.srt", Speech.srt(segments)) }) { Text(stringResource(R.string.export_srt)) }
+                        TextButton(onClick = { export("$baseName.txt", Speech.toPlainText(segments, translated)) }) { Text(stringResource(R.string.export_txt)) }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((tag, labelRes) in listOf("Chinese (Simplified)" to R.string.translate_zh, "English" to R.string.translate_en)) {
+                            FilterChip(
+                                selected = false,
+                                enabled = !transBusy,
+                                onClick = {
+                                    val cfg = AppSettings.get(ctx).ai()
+                                    if (!cfg.configured) {
+                                        error = ctx.getString(R.string.ai_err_not_configured)
+                                        return@FilterChip
+                                    }
+                                    transBusy = true
+                                    message = null
+                                    scope.launch {
+                                        try {
+                                            translated = AiClient.translateLines(cfg, segments.map { it.text }, tag)
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "translate failed"
+                                        } finally {
+                                            transBusy = false
+                                        }
+                                    }
+                                },
+                                label = { Text(stringResource(labelRes)) },
+                            )
+                        }
+                    }
+                    if (transBusy) {
+                        Text(stringResource(R.string.translating), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                     }
                     message?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
-            itemsIndexed(segments) { _, seg ->
+            itemsIndexed(segments) { idx, seg ->
                 SectionCard {
                     Text(
                         fmtClock(seg.start) + " → " + fmtClock(seg.end),
@@ -256,6 +292,9 @@ fun SubtitleScreen(vm: MainViewModel) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(seg.text, style = MaterialTheme.typography.bodyMedium)
+                    translated?.getOrNull(idx)?.takeIf { it.isNotBlank() }?.let { t ->
+                        Text(t, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+                    }
                 }
             }
         } else if (!busy) {

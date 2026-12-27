@@ -36,6 +36,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val wb = Workbench(File(app.filesDir, "workbench"))
 
+    val agent: AgentSessionController by lazy { AgentSessionController(app, viewModelScope) }
+
     init {
         wb.load()
     }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 
 private val HOME_TABS = listOf(R.string.tab_viral, R.string.tab_material, R.string.tab_accounts, R.string.tab_review)
 
@@ -191,6 +193,53 @@ private fun ViralDialog(vm: MainViewModel, v: Viral, onDismiss: () -> Unit, onSa
                 }
                 TF(R.string.url, d.url) { d = d.copy(url = it) }
                 TF(R.string.copy_text, d.copyText, single = false) { d = d.copy(copyText = it) }
+
+                var aiBusy by remember(v.id) { mutableStateOf(false) }
+                var aiMsg by remember(v.id) { mutableStateOf<String?>(null) }
+                var aiErr by remember(v.id) { mutableStateOf(false) }
+                val aiScope = rememberCoroutineScope()
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !aiBusy,
+                        onClick = {
+                            if (d.copyText.isBlank()) {
+                                aiErr = true; aiMsg = ctx.getString(R.string.ai_decompose_need_text); return@Button
+                            }
+                            val cfg = AppSettings.get(ctx).ai()
+                            if (!cfg.configured) {
+                                aiErr = true; aiMsg = ctx.getString(R.string.ai_err_not_configured); return@Button
+                            }
+                            aiBusy = true; aiMsg = null; aiErr = false
+                            aiScope.launch {
+                                try {
+                                    val res = AiClient.decompose(cfg, vm.wb.promptDecompose(d))
+                                    val f = res.fields
+                                    d = d.copy(
+                                        conclusion = f["conclusion"] ?: d.conclusion,
+                                        audience = f["audience"] ?: d.audience,
+                                        scene = f["scene"] ?: d.scene,
+                                        framework = f["framework"] ?: d.framework,
+                                        style = f["style"] ?: d.style,
+                                        status = "已拆解",
+                                    )
+                                    aiMsg = ctx.getString(R.string.ai_decompose_done, (5 - res.missing.size).coerceAtMost(5)) +
+                                        if (res.truncated) " · " + ctx.getString(R.string.ai_truncated_hint) else ""
+                                    aiErr = false
+                                } catch (e: Exception) {
+                                    aiErr = true
+                                    aiMsg = e.message.orEmpty() + if (e is AiException && e.hintRes != 0) "\n" + ctx.getString(e.hintRes) else ""
+                                } finally {
+                                    aiBusy = false
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(if (aiBusy) R.string.ai_decomposing else R.string.ai_decompose)) }
+                    Text(stringResource(R.string.ai_review_before_save), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                aiMsg?.let {
+                    Text(it, color = if (aiErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                }
+
                 ChoiceRow(listOf("待拆解" to R.string.pending, "已拆解" to R.string.decomposed), d.status) { d = d.copy(status = it) }
                 TF(R.string.conclusion, d.conclusion, single = false) { d = d.copy(conclusion = it) }
                 TF(R.string.audience, d.audience, single = false) { d = d.copy(audience = it) }

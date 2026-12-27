@@ -23,9 +23,10 @@ class MediaPlanTest {
         val s = joined(p.args)
         assertTrue(s.contains("-c:v libx264"))
         assertTrue(s.contains("-crf 23"))
-        assertTrue(s.contains("-vf scale=-2:1080"))
+        assertTrue(s.contains("-preset medium"))
+        assertTrue(!s.contains("-vf scale"))
         assertTrue(s.contains("-c:a aac -b:a 128k"))
-        assertEquals("compress.mp4", p.file.name)
+        assertEquals("in_compressed.mp4", p.file.name)
     }
 
     @Test
@@ -43,23 +44,23 @@ class MediaPlanTest {
         val p = plan(Tool.Audio, input, null, dir, probe, emptyMap())
         val s = joined(p.args)
         assertTrue(s.contains("-vn -c:a libmp3lame -b:a 192k"))
-        assertEquals("extract-audio.mp3", p.file.name)
+        assertEquals("in_audio.mp3", p.file.name)
     }
 
     @Test
     fun audio_copy_stream() {
-        val p = plan(Tool.Audio, input, null, dir, probe, mapOf("fmt" to "MKA"))
+        val p = plan(Tool.Audio, input, null, dir, probe, mapOf("fmt" to "copy"))
         val s = joined(p.args)
         assertTrue(s.contains("-vn -c:a copy"))
-        assertEquals("extract-audio.mka", p.file.name)
+        assertEquals("in_audio.mka", p.file.name)
     }
 
     @Test
     fun frames_interval_and_count() {
         val p1 = plan(Tool.Frames, input, null, dir, probe, mapOf("mode" to "interval", "interval" to "2"))
-        assertTrue(joined(p1.args).contains("-vf fps=0.5"))
+        assertTrue(joined(p1.args).contains("-vf fps=1/2"))
         assertTrue(p1.multiple)
-        assertEquals("extract-frames-%04d.jpg", p1.file.name)
+        assertEquals("in_frame_%04d.jpg", p1.file.name)
 
         val p2 = plan(Tool.Frames, input, null, dir, probe, mapOf("mode" to "count", "count" to "6"))
         assertTrue(joined(p2.args).contains("fps=0.1"))
@@ -67,18 +68,19 @@ class MediaPlanTest {
 
     @Test
     fun frames_at_time_single() {
-        val p = plan(Tool.Frames, input, null, dir, probe, mapOf("mode" to "at", "start" to "5"))
+        val p = plan(Tool.Frames, input, null, dir, probe, mapOf("mode" to "at", "at" to "5"))
         val s = joined(p.args)
         assertTrue(s.contains("-ss 5"))
         assertTrue(s.contains("-frames:v 1"))
         assertTrue(!p.multiple)
+        assertEquals("in_5s.jpg", p.file.name)
     }
 
     @Test
     fun cover_and_gif() {
         val c = plan(Tool.Cover, input, null, dir, probe, mapOf("start" to "3"))
         assertTrue(joined(c.args).contains("-ss 3"))
-        assertEquals("extract-cover.jpg", c.file.name)
+        assertEquals("in_cover.jpg", c.file.name)
 
         val g = plan(Tool.Gif, input, null, dir, probe, mapOf("duration" to "2", "fps" to "12", "width" to "480"))
         val gs = joined(g.args)
@@ -92,15 +94,17 @@ class MediaPlanTest {
         val r = plan(Tool.Crop, input, null, dir, probe, emptyMap())
         assertTrue(joined(r.args).contains("crop=1080:1080"))
         val m = plan(Tool.Crop, input, null, dir, probe, mapOf("ratio" to "custom", "x" to "0", "y" to "0", "w" to "640", "h" to "360"))
-        assertTrue(joined(m.args).contains("crop=x=0:y=0:w=640:h=360"))
+        assertTrue(joined(m.args).contains("crop=640:360:0:0"))
     }
 
     @Test
     fun rotate_and_delogo() {
         val r = plan(Tool.Rotate, input, null, dir, probe, mapOf("rotation" to "180°", "flip" to "h"))
-        assertTrue(joined(r.args).contains("-vf hflip,vflip,hflip"))
+        assertTrue(joined(r.args).contains("-vf transpose=1,transpose=1,hflip"))
+        assertTrue(joined(r.args).contains("-c:a copy"))
         val d = plan(Tool.Delogo, input, null, dir, probe, emptyMap())
         assertTrue(joined(d.args).contains("delogo=x=10:y=10:w=96:h=48"))
+        assertTrue(joined(d.args).contains("-c:a copy"))
     }
 
     @Test
@@ -108,7 +112,8 @@ class MediaPlanTest {
         val p = plan(Tool.Text, input, null, dir, probe, mapOf("text" to "hello", "size" to "36", "pos" to "br"))
         val s = joined(p.args)
         assertTrue(s.contains("caption.png"))
-        assertTrue(s.contains("[0:v][1:v]overlay=W-w-16:H-h-16[v]"))
+        assertTrue(s.contains("[0:v][1:v]overlay=W-w-24:H-h-24[v]"))
+        assertTrue(s.contains("-c:a copy"))
     }
 
     @Test
@@ -119,8 +124,9 @@ class MediaPlanTest {
 
         val m = plan(Tool.Mix, input, second, dir, probe, emptyMap())
         val s = joined(m.args)
-        assertTrue(s.contains("amix=inputs=2"))
-        assertTrue(s.contains("volume=0.6"))
+        assertTrue(s.contains("amix=inputs=2:duration=first:dropout_transition=0"))
+        assertTrue(s.contains("volume=0.60"))
+        assertTrue(s.contains("volume=1.00"))
 
         try {
             plan(Tool.Pip, input, null, dir, probe, emptyMap())
@@ -135,23 +141,23 @@ class MediaPlanTest {
         val t = plan(Tool.Trim, input, null, dir, probe, mapOf("start" to "2", "end" to "12", "copy" to "copy"))
         val ts = joined(t.args)
         assertTrue(ts.contains("-ss 2"))
-        assertTrue(ts.contains("-t 10.0"))
+        assertTrue(ts.contains(" -t 10 "))
         assertTrue(ts.contains("-c copy"))
 
         val sp = plan(Tool.Speed, input, null, dir, probe, mapOf("speed" to "2"))
-        assertTrue(joined(sp.args).contains("setpts=(PTS-STARTPTS)/2"))
-        assertTrue(joined(sp.args).contains("atempo=2"))
+        assertTrue(joined(sp.args).contains("setpts=PTS/2"))
+        assertTrue(joined(sp.args).contains("atempo=2.0000"))
     }
 
     @Test
     fun convert_remux_and_mp3() {
         val r = plan(Tool.Convert, input, null, dir, probe, mapOf("fmt" to "MKV", "copy" to "copy"))
         assertTrue(joined(r.args).contains("-c copy"))
-        assertEquals("convert.mkv", r.file.name)
+        assertEquals("in_remux.mkv", r.file.name)
 
         val mp3 = plan(Tool.Convert, input, null, dir, probe, mapOf("fmt" to "MP3"))
         assertTrue(joined(mp3.args).contains("-c:a libmp3lame"))
-        assertEquals("convert.mp3", mp3.file.name)
+        assertEquals("in_audio.mp3", mp3.file.name)
     }
 
     @Test
@@ -159,7 +165,7 @@ class MediaPlanTest {
         val p = plan(Tool.Subtitle, input, null, dir, probe, mapOf("lang" to "zh"))
         val s = joined(p.args)
         assertTrue(s.contains("-ar 16000 -ac 1 -c:a pcm_s16le -f s16le"))
-        assertEquals("subtitle.pcm", p.file.name)
+        assertEquals("in_subtitle.pcm", p.file.name)
     }
 
     @Test

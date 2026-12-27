@@ -38,13 +38,14 @@ fun toolById(id: String?): Tool? = Tool.entries.firstOrNull { it.id == id }
 
 private val DRAWER_GROUPS: List<Pair<Int, List<Tool>>> = listOf(
     R.string.studio to listOf(Tool.Viral, Tool.Material, Tool.Accounts, Tool.Review),
+    R.string.group_ai to listOf(Tool.Agent, Tool.Radar),
     R.string.links to listOf(Tool.Link),
     R.string.analysis to listOf(Tool.Online, Tool.Info, Tool.Md5),
     R.string.extract to listOf(Tool.Subtitle, Tool.Audio, Tool.Frames, Tool.Cover),
     R.string.convert_group to listOf(Tool.Compress, Tool.Convert, Tool.Gif),
     R.string.picture to listOf(Tool.Crop, Tool.Rotate, Tool.Delogo, Tool.Text, Tool.Pip),
     R.string.time to listOf(Tool.Trim, Tool.Speed, Tool.Mix),
-    R.string.about to listOf(Tool.About),
+    R.string.about to listOf(Tool.Settings, Tool.About),
 )
 
 private val TAB_TITLES = listOf(R.string.tab_viral, R.string.tab_material, R.string.tab_accounts, R.string.tab_review)
@@ -152,6 +153,9 @@ fun FrameGleanApp(vm: MainViewModel) {
                         Tool.Online -> OnlineScreen(vm)
                         Tool.Subtitle -> SubtitleScreen(vm)
                         Tool.About -> AboutScreen(vm)
+                        Tool.Agent -> AgentScreen(vm, onOpenAiSettings = { go("tool/${Tool.Settings.id}") })
+                        Tool.Radar -> RadarScreen(vm, onOpenSettings = { go("tool/${Tool.Settings.id}") })
+                        Tool.Settings -> SettingsScreen(vm, onOpenAbout = { go("tool/about") })
                         else -> ToolScreen(vm, t)
                     }
                 }

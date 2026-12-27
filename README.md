@@ -31,6 +31,7 @@
 - **内置浏览器采集（Windows，2026-12-27 维护更新）**：「存入爆款库」自动调起本机无头 Chrome/Edge 侧车（涌现浏览器）打开作品页 → 截图 → 页面 DOM + 本地视觉模型识别 → 回填标题/作者/点赞/评论/收藏/转发/文案；遇登录弹窗先自动点右上角 × 关闭继续读取，关不掉才在面板里扫码（仅首次）；只补空/零值，不覆盖手填数据。「浏览器打开」「刷新数据」保留原样。
 - **应用内更新**：关于页可检查更新；安装版自动下载、校验并静默升级，便携版跳转发布页。
 - **中英文界面**：关于页可切换 简体中文 / English，即时生效。
+- **Android 手机版功能（v2.4.0）**：沿用首页 4 页签 + 抽屉交互，补齐 OpenAI 兼容 AI 设置与爆款库五段 AI 拆解、抖音 / 哔哩哔哩 / 直链解析加固与自定义解析服务、下载线程 1–32 设置与三通道预览（单流直连 / 双流从属同步）、字幕 AI 翻译与桌面同源导出格式、应用内下载并安装 APK（SHA-256 校验）；并新增**轻量 AI 工作台**（本机 WebView + OpenAI 兼容模型 + 实时接管与中文输入）与 **Horizon 资讯雷达**（RSS / Google News / Hacker News / GitHub Trending → AI 评分 → 本地 Markdown 简报）。
 - **全部本地完成**：ffmpeg、ffprobe、yt-dlp、whisper.cpp 全部内置，不依赖外部运行环境，不联网也能用。
 - **FlClash / prism_ui 设计语言**：Material You 暗色色板（铜色 `#CE8B59` 种子经 HCT 生成）、表面 4 级层级、超椭圆圆角、M3 曲线与弹簧动效。
 
@@ -41,7 +42,7 @@
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
 | Windows 10 / 11 x64 | 安装包（`.exe`）或免安装（`.zip`） | 安装版按用户安装到 `%LOCALAPPDATA%\Programs\FrameGlean`，带桌面与开始菜单快捷方式；免安装版解压即用，删目录即卸载。 |
-| Android 8.0+（arm64） | APK（`FrameGlean-<版本>-android-arm64.apk`） | 全功能版（24 个工具、链接提取、文案提取、内容工作台）。首次安装需在系统里允许「安装未知应用」。目前为自签名测试版，v2.3.0 在 [Release 页](https://github.com/luofu125/frameglean/releases) 以预发布形式提供，真机验收后转正。 |
+| Android 8.0+（arm64） | APK（`FrameGlean-<版本>-android-arm64.apk`） | 全功能版。首次安装需在系统里允许「安装未知应用」。线上最新预发布仍为 v2.3.0（自签名，与 v2.4.0 同一证书可覆盖升级）。v2.4.0（补齐 AI、Horizon 雷达、AI 工作台、预览下载设置与应用内更新）当前为本机已验证的候选构建，尚未上传 GitHub。 |
 
 **首次运行（Windows）**：程序未做数字签名，Windows SmartScreen 提示时点「更多信息」→「仍要运行」。
 
@@ -111,13 +112,16 @@ makensis _pkg/installer.nsi           # 生成 NSIS 安装包（需在 _pkg 目�
 ```bash
 cd android
 ./gradlew assembleRelease        # 产出 app/build/outputs/apk/release/app-release.apk（arm64-v8a）
-./gradlew testDebugUnitTest      # 30 个单元测试（含 Robolectric Compose 冒烟）
+./gradlew testDebugUnitTest      # 76 个单元测试（含 Robolectric Compose UI、MockWebServer 协议测试）
 ```
 
 - 签名配置在 `android/keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），`release.keystore` 与 `keystore.properties` 均不入库；缺失时 release 构建自动退回未签名。
 - release APK 内置 `lib/arm64-v8a/`（ffmpeg-kit + `libframeglean_asr.so`）与 `assets/ggml-base-q5_1.bin`（base 语音模型），体积约 108 MB。
 - 其余语音模型（small 及以上）在应用内「在线更新」按需下载。
-- `android/app/build.gradle.kts` 的 `versionName` / `versionCode` 与桌面版同步维护（v2.3.0 = `20300`）。
+- 在本机便携工具链环境（`E://涌现//工具//frameglean-android//env.sh`）下用 `source .../env.sh` 后执行 `fgtest` 跑单测（不要用裸 `gradle test`，JDK17 @argfile 编码会导致找不到 `GradleWorkerMain`），用 `fgbuild assembleRelease` 打签名包。
+- `android/app/build.gradle.kts` 的 `versionName` / `versionCode` 按手机端独立节奏递增（当前 v2.4.0 = `20400`；桌面端为 v2.2.1）。离线 Robolectric 路径支持 `-ProbolectricDir` > `ROBOLECTRIC_DIR` 环境变量 > 默认工具目录。
+- Android 更新检查查询 GitHub `/releases` 列表（含预发布版）并筛选带 Android arm64 APK 的版本（`releases/latest` 只返回正式版 Windows，会漏掉 Android 预发布）；下载 APK 后校验 `SHA256SUMS`，通过 `FileProvider` 调起系统安装（首次需授予「安装未知应用」权限）。
+- 应用默认禁止公网明文 HTTP（`networkSecurityConfig`），仅放行 `127.0.0.1` / `localhost` / `10.0.2.2` 供本机 Ollama `http://127.0.0.1:11434/v1` 使用。
 
 ## 更新日志
 

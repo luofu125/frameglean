@@ -1,5 +1,41 @@
 # Changelog
 
+## v2.4.0（Android · 2026-12-27）— 功能对齐补课 + Horizon 资讯雷达 + 轻量 AI 工作台（本地候选）
+
+按《手机版开源发布-项目计划书》DEC-01～DEC-13 与本轮确认的合并范围，将原计划的 v2.4.0 对齐补课（DEC-06/07/08）与 Horizon 轻量雷达（DEC-03/09/12）合并交付为一个 Android 版本，并补上预览下载设置、应用内 APK 更新与轻量 AI 工作台。**本版仅在本机完成构建与验证，尚未推送 GitHub、未创建远端 Release**；线上 Android `v2.3.0` 仍为 pre-release，Windows `releases/latest` 仍为 `v2.2.0`。
+
+### 新增
+
+- **OpenAI 兼容 AI 配置（DEC-06）**：`设置 → AI 模型`（或抽屉「关于 → 设置」）提供智谱 `glm-4.7-flash`、DeepSeek `deepseek-flash`、硅基流动 `Qwen/Qwen2.5-7B-Instruct`、本机 Ollama `qwen2.5:7b` 四个预设（模型名与桌面 `AI_PRESETS` 一致）；Key 单独存放在应用私有 `SharedPreferences("ai_local_only")`（`allowBackup=false` 不进云备份），界面只显示掩码提示、不回显明文，支持「留空保留原 Key / 显式清除 Key」，测试连通直接用当前表单参数（不依赖先保存）。请求协议与桌面 `aiChat` 一致（`bigmodel.cn` 自动带 `thinking.type=disabled` 关闭思考、`reasoning_content` 兜底、401/403/404 中文英文排查提示）。
+- **工作台 AI 拆解**：爆款编辑页接入 `AiClient.decompose`，使用与桌面相同的拆解提示词与 `parseFive` 解析（支持 `①~⑤` 与 `1. 2.` 两种格式），回填结论/人群/场景/框架/风格五栏并提示截断情况；保留原「复制提示词」离线兜底。
+- **Horizon 轻量资讯雷达（DEC-03/09/12）**：抽屉「AI → 资讯雷达」。支持 RSS（默认阮一峰/少数派/Solidot，可编辑自定义 RSS 列表）、Google News RSS（关键词可改）、Hacker News（Algolia 免费 API）、GitHub Trending 四源并发抓取，单源失败不拖垮全局。跨源轮询交织、规范化 URL 与标题双重去重，用 JDK SAX（禁用 DOCTYPE/外部实体防 XXE）解析 XML。OpenAI 兼容模型只负责打分与点评（严格 JSON、忽略模型编造的 ID），Markdown 链接由本地用真实抓取地址拼装；无 Key 或 AI 失败自动回退为可读的「去重聚合简报」。简报以 `yyyy-MM-dd.md` 存于应用私有目录，App 内按日期阅读、复制全文与系统分享（`allowBackup=false` 且不引第三方依赖）。
+- **轻量 AI 工作台（本机 WebView，不内嵌 Node 侧车）**：抽屉「AI → AI 工作台」。用已配置的 OpenAI 兼容模型驱动 App 内 WebView 完成 `open_url / click / fill / scroll / press / back / wait / ask_user / finish` 动作；限制只允许 `http/https` URL（拦截 `javascript:` / `file:` 等），限制历史长度并保证 user/assistant 严格交替。提供分步思考/动作/截图轨迹、最终答案复制、后台运行（切去其他工具页任务继续跑）、「我接管」（运行中模型返回后不再抢执行动作，可直接在 WebView 上操作或用焦点输入条输入中文）与「交还 AI 继续干（带人工备注）」。
+- **下载与预览设置 / 三通道预览**：支持最大线程 1–32、起始线程、分片大小（自动 / 64KB 以上档位）与慢速自动扩容开关（`Transfer` 按桌面 `downloader.js` 分片公式、原子游标抢块、3 次重试回滚进度与 2s 速度监控扩容）；预览支持「自动 / 双流从属同步（视频主时钟 + 音频跟随调速/定位）/ 单流直连」三个通道（基于系统 `VideoView` 与 `MediaPlayer`，失败自动回退单流）；`m3u8` 链接下载改用 ffmpeg-kit `-c copy` 转封装为 MP4（不存几 KB 的播放列表文本）；链接解析结果支持一键存入爆款库与复制直链。
+- **应用内下载与安装 APK 更新**：查询 GitHub `/releases` 列表（含预发布）并筛选带 Android arm64 APK 的最新版本（修复原先查 `releases/latest` 只能看到 Windows 正式版的问题），下载时核对 `SHA256SUMS`，经 `FileProvider` 调起系统安装；未授予「安装未知应用」权限时跳转系统授权页并提示授权后重试安装。同时保留「前往发布页」。
+- **字幕翻译与导出**：文案提取后可调用 AI 批量翻译为中文/英文（分块 25 行、强校验条数），双语显示并支持导出与桌面一致的 SRT（`<原文件名>.srt`）和时间轴纯文本（`<原文件名>.txt`，格式 `【HH:MM:SS,mmm - ...】`，对应桌面 `asr.toPlainText`）。
+
+### 对齐与修复（DEC-07 / DEC-08）
+
+- **ffmpeg 输出规格与文件命名（DEC-07）**：`MediaPlan` 逐项对齐桌面 `TOOLS.build` 的编码器、`-preset medium`、CRF（压缩档位 medium 23 / high 20 / low 28，medium 下非默认 CRF 优先）、分辨率（`keep` 不额外加 scale）、音频码率（默认 `192k` 等）与 `-c:a copy`（旋转/去水印/文字保留原音轨，混音增加原声音量 `oriVol` 并采用 `amix` 同源滤镜参数）。输出文件名改为与桌面一致的 `${原文件名base}${suffix}.${ext}`（多帧含 `%04d`）。唯一平台实现差异：`添加文字` 仍用 Android 系统字体绘制透明 PNG 叠加（避免 Android ffmpeg 无 fontconfig 导致中文字体渲染失败），位置/字号/阴影与桌面 drawtext 语义一致。
+- **链接解析加固（DEC-08）**：
+  - 修复 `b23.tv` 短链未展开就去匹配 `BV/av` 必然失败的问题，并支持多 P 分集 `?p=N`；
+  - 抖音内置解析扩为 3 路策略（`iesdouyin` share `_ROUTER_DATA` → `www.douyin.com/video` `RENDER_DATA` → `iteminfo` API），失败后可一键走 WebView 网页截流或自定义解析服务；
+  - 自定义解析服务与桌面 `resolveViaCustom` 同协议（`?url=`/`&url=` 拼接、JSON 直链打分 `pickDirectUrl` 与 `pickTitle`、纯文本链接提取）；
+  - 通用网页解析修复 `<meta content=... property=...>` 属性顺序不匹配与 `./` 相对路径不解析的问题；
+  - 直链识别支持 `mime_type=video*`（无扩展名的抖音 CDN 地址），解析结果中的 `http://` 统一升级为 `https://`（避免 Android 默认禁明文策略导致无法下载/播放），内置结果带 5 分钟 LRU 缓存（改自定义解析服务自动清缓存）；
+  - 抖音/B站/直链失败原因全部本地化展示，网页截流 WebView 退出时正确销毁防内存泄漏。
+- **网络明文策略**：`networkSecurityConfig` 默认禁公网明文 HTTP，仅放行 `127.0.0.1` / `localhost` / `10.0.2.2` 供本机 Ollama `http://127.0.0.1:11434/v1` 使用；局域网 HTTP 服务请自行用 HTTPS 或端口转发。
+- **界面与许可约束**：保持首页 4 页签不变（DEC-05），新功能入口放在抽屉的「AI」与「关于」分组；视觉继续沿用 `#171310 / #292522 / #CE8B59` 铜色暗色 token（DEC-11）；中英文字符串键严格 479 对 479 一致。继续沿用现有 `android/` 工程，未合入任何 originax 旧包代码（DEC-01/02）。
+
+### 测试与产物（本机实测）
+
+- `fgtest`：**76/76 通过**（原有 30 + 新增 46：AI 协议与解析、自定义解析/抖音/B站规则与缓存、Range 并行重试字节级一致、Horizon XML/JSON/HTML/XXE/评分映射与回退、Agent 状态机/暂停时机/接管续跑/安全 URL/HTTP 端到端、预览同步规则、SHA256 下载校验、AppSettings 私密 Key 往返、Robolectric 新页面渲染与抽屉路由）。
+- Horizon 真实联网冒烟（`FG_LIVE_NET=1`）：四源真实抓取 **105 条去重条目、0 数据源错误**。
+- `fgbuild assembleRelease`（含 `lintVitalRelease`）通过；APK 经 `apksigner verify`、`zipalign -c 4`、`aapt2 dump badging` 验证：`versionCode 20400` / `versionName 2.4.0`、`minSdk 26`、`targetSdk 35`、`arm64-v8a`；签名证书 SHA-256 与已发布 v2.3.0 完全一致（`fedf2d79…52cd73`，可直接覆盖安装）。
+- 产物：`FrameGlean-2.4.0-android-arm64.apk`（113,278,598 B，SHA-256 `6a53365862519b430b0b76b8b8a4d985efbfb33a6a32577b3d22b325fd0eb29e`）与 `FrameGlean-2.4.0-SHA256SUMS`。
+- 未验证：本机模拟器无硬件加速无法运行，**真机安装、真实抖音/B站风控解析、真实公网大模型 Key 调用仍待真机验收**；yt-dlp Python 内嵌按 DEC-08 仍未做。
+- 版本与更新注意：Android `v2.4.0` 若在 GitHub 以 **pre-release** 发布，Windows 自动更新不受影响；App 内「检查更新」也已支持从预发布列表中找到 Android APK。
+
 ## v2.2.1（2026-12-27）— 内置采集与 Agent 工作台正式发版 + 侧车封层与契约护栏
 
 这是 v2.2.0 之后 Windows 端的**首个正式新版本**。它汇总了 2026-12-27 已在本地完成但未发新版的维护更新（内置浏览器采集侧车、远程预览三通道与下载线程设置、统一设置、AI 工作台与 Agent 优先形态、ego(lite) 窗口切换与接管、完成提示音），并完成侧车桥分层解耦、打包配置解耦与真实链路回归验证。Android 端仍为独立迭代的 `v2.3.0` 预发布 / 后续版本，本版不含 Android APK。
