@@ -637,6 +637,7 @@
   "AI 收手中": "AI pausing",
   "人已接管": "You control",
   "我的窗口": "My Window",
+  "结果窗口": "Result window",
   "空闲": "Idle",
   "你已接管": "You control",
   "AI 正在收手当前这一步，马上交给你…": "AI is finishing its current step and will hand over to you…",

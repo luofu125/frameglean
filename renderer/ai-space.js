@@ -357,7 +357,7 @@ function aiSpacePaintDynamic() {
   const mode = aiSpaceMode(sp, run);
   const modeEl = document.getElementById('aiWinMode');
   if (modeEl) {
-    modeEl.textContent = aiSpaceModeLabel(mode);
+    modeEl.textContent = (mode === 'user' && run) ? '结果窗口' : aiSpaceModeLabel(mode);
     modeEl.className = 'ai-win-mode m-' + mode;
   }
   const urlEl = document.getElementById('aiWinUrl');

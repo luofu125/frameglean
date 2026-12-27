@@ -326,7 +326,7 @@
     if ((st === 'running' || st === 'queued') && own !== 'agentDelegatedToUser') return { cls: 'ai', text: 'AI 干活中' };
     if (own === 'agentDelegatedToUser') return { cls: 'human', text: '你已接管' };
     if (st === 'waiting_user') return { cls: 'wait', text: '待人工' };
-    if (own === 'user') return { cls: 'user', text: '我的窗口' };
+    if (own === 'user') return { cls: 'user', text: run ? '结果窗口' : '我的窗口' };
     return { cls: 'idle', text: '空闲' };
   }
 
